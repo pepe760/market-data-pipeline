@@ -82,6 +82,12 @@ RETIRED_AFTER = {
     'AVB': '2026-08-17', 'EQR': '2026-08-17', 'EA': '2026-08-04', 'WBD': '2026-10-05',
     # Kimberly-Clark confirmed KVUE ceased trading at the Nov 2, 2026 open.
     'KVUE': '2026-10-30',
+    # Cash mergers completed Dec 2; trading ceased before that day's open.
+    # AES SEC 8-K Item 3.01; TECH Nasdaq ECA2026-890 / issuer 8-K.
+    # These are final expected regular sessions, not formal delisting dates.
+    # https://www.sec.gov/Archives/edgar/data/874761/000114036126046489/ef20086798_8k.htm
+    # https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2026-890
+    'AES': '2026-12-01', 'TECH': '2026-12-01',
 }
 # A bar that is non-finite on both Yahoo reads is a vendor defect, not a dropped
 # download. Isolate a few such tickers so one bad print does not fail the daily
@@ -417,6 +423,8 @@ def collect(config, dest, archived=None):
                          recovered_sessions=recovered,
                          archive_basis_matched=basis_matches,
                          status=price_check_status(missing, bool(seen), confirmed, pending, overdue))
+            if ticker in RETIRED_AFTER:
+                check['retired_after'] = RETIRED_AFTER[ticker]
             if recovery_details is not None:
                 check['archive_recovery'] = recovery_details
             if refetched_missing:

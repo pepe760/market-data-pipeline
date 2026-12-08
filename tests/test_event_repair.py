@@ -25,20 +25,23 @@ class EventRepairTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.config = dict(as_of='2026-10-03',
-            prices=list(p.RETIRED_AFTER) + ['T%03d' % i for i in range(610)], events=sorted(e.M7))
+            prices=list(p.RETIRED_AFTER) + ['T%03d' % i for i in range(615-len(p.RETIRED_AFTER))],
+            events=sorted(e.M7))
         self.source = self.root / '20261128T090000Z-0123456789ab'
         self.source.mkdir()
         self.checks = []
         rows = []
         for ticker in self.config['prices']:
-            retired = ticker in p.RETIRED_AFTER
+            expected = [day for day in SESSIONS
+                        if day <= p.RETIRED_AFTER.get(ticker, '9999-12-31')]
+            retired = not expected
             check = dict(ticker=ticker, kind='prices', status='NOT_EXPECTED_RETIRED' if retired else 'OK',
                          missing_sessions=[])
             if retired:
                 check['retired_after'] = p.RETIRED_AFTER[ticker]
             self.checks.append(check)
             if not retired:
-                for day in SESSIONS:
+                for day in expected:
                     row = p.price_row(ticker, day, VALUES, '2026-11-28T08:00:00+00:00')
                     row['provider_symbol'] = p.yahoo_symbol(ticker, day)
                     rows.append(row)
