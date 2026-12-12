@@ -76,6 +76,13 @@ class HTTP:
                 with urllib.request.urlopen(req,timeout=25) as response:payload=response.read(limit+1)
             except urllib.error.HTTPError as exc:
                 if exc.code==451:raise BudgetStop('HTTP_451_REGION_BLOCK') from None
+                if exc.code in (500,502,503,504) and retry<self.rate_limit_retries and self.used_calls<self.calls:
+                    try:
+                        delay=self.retry_delay(exc.headers.get('Retry-After') if exc.headers else None,retry)
+                    except BudgetStop:
+                        raise SourceError('HTTP_'+str(exc.code)) from None
+                    self.retry_events.append({'reason':'HTTP_'+str(exc.code),'delay_seconds':delay})
+                    time.sleep(delay);continue
                 if exc.code==429:
                     if retry>=self.rate_limit_retries:raise BudgetStop('HTTP_429_RETRIES_EXHAUSTED') from None
                     if self.used_calls>=self.calls:raise BudgetStop('REQUEST_BUDGET_EXHAUSTED') from None

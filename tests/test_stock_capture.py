@@ -23,6 +23,18 @@ class HTTPTests(unittest.TestCase):
             result=http.get('https://example.invalid')
         return result,http,get.call_count,[call.args[0] for call in sleep.call_args_list]
 
+    def test_transient_server_failure(self):
+        for code in (500,502,503,504):
+            data,http,calls,_=self.request([rate_error(code),io.BytesIO(b'ok')])
+            self.assertEqual((data,calls,http.retry_events[0]['reason']),(b'ok',2,'HTTP_'+str(code)))
+
+    def test_persistent_server_failure_stays_failed(self):
+        for errors,n in [([rate_error(500)]*3,3),([rate_error(503,'120')],1),([rate_error(404)],1)]:
+            http=c.HTTP()
+            with self.assertRaises(c.SourceError):
+                self.request(errors,http)
+            self.assertEqual(http.used_calls,n)
+
     def test_429_retry_after_seconds_then_success(self):
         result,http,calls,sleeps=self.request([rate_error(429,'3'),io.BytesIO(b'ok')])
         self.assertEqual(result,b'ok');self.assertEqual(calls,2);self.assertEqual(http.used_calls,2)

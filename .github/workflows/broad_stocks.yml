@@ -32,7 +32,16 @@ jobs:
           python-version: '3.12'
       - run: pip install -r intraday-requirements.txt
       - run: python -m unittest discover -s tests -v
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+      - name: Install rclone with bounded apt retries
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq &&
+               sudo apt-get -o Acquire::Retries=2 install -y -qq rclone && rclone version; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
       - name: Capture observations and report incomplete price coverage explicitly
         run: python broad_collect.py cloud --lane stocks15m --shard "$SHARD" --shards 24 --stock-capture-policy observed-source
         env:
