@@ -1,9 +1,9 @@
-"""Delayed SPY/XSP chain snapshots for private research, never executable fills."""
+"""Indicative SPY/XSP chain snapshots for private research, never executable fills."""
 
 import argparse
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+
 import gzip
 import hashlib
 import http.client
@@ -25,9 +25,9 @@ SYMBOL = os.getenv("OPTION15_ROOT", "XSP")
 if SYMBOL not in ("SPY", "XSP"):
     raise ValueError("Unsupported option root")
 LANE = SYMBOL.lower() + "15m"
-SOURCE = "TRADIER_SANDBOX"
-SOURCE_KIND = "DELAYED_BBO"
-QUOTE_DELAY = timedelta(minutes=15)
+SOURCE = "ALPACA"
+SOURCE_KIND = "INDICATIVE"
+
 OCC = re.compile(SYMBOL + r" *(\d{6})([CP])(\d{8})")
 PAYLOADS = {"quality.json", "snapshot.ndjson.gz"}
 LIMIT = 4 * 1024 * 1024
@@ -50,7 +50,7 @@ def market_slot(observed_at, calendar):
         return None
     slot = observed_at.replace(
         minute=(observed_at.minute // 15) * 15, second=0, microsecond=0
-    ) - QUOTE_DELAY
+    )
     first = calendar.session_open(label).to_pydatetime()
     close = calendar.session_close(label).to_pydatetime()
     if not first <= slot < close:
@@ -93,30 +93,6 @@ def request_json(host, path, *, headers=None, form=None):
     return safe_json(body), hashlib.sha256(body).hexdigest()
 
 
-class TradierSandbox:
-    PATHS = {
-        "expirations": "/v1/markets/options/expirations",
-        "chain": "/v1/markets/options/chains",
-        "underlying": "/v1/markets/quotes",
-    }
-
-    def __init__(self, token):
-        if not token:
-            raise CaptureError("Tradier sandbox credential missing")
-        self.token = token
-
-    def get(self, endpoint, **params):
-        started = pipeline.now()
-        payload, digest = request_json(
-            "sandbox.tradier.com", self.PATHS[endpoint] + "?" + urlencode(params),
-            headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
-        )
-        return payload, {
-            "request": endpoint, "expiration": params.get("expiration"), "sha256": digest,
-            "started_at_utc": started.isoformat(), "received_at_utc": pipeline.now().isoformat()
-        }
-
-
 def numeric(value):
     if type(value) not in (int, float):
         return None
@@ -126,196 +102,125 @@ def numeric(value):
         return None
 
 
-def epoch_clock(value, received):
-    number = numeric(value)
-    if number is None or number <= 0:
+class Alpaca:
+    def __init__(self):
+        key = os.getenv("APCA_API_KEY_ID")
+        secret = os.getenv("APCA_API_SECRET_KEY")
+        if not key or not secret:
+            raise CaptureError("Missing Alpaca API credentials")
+        self.headers = {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret,
+                        "Accept": "application/json"}
+
+    def get(self, path):
+        started = pipeline.now()
+        payload, digest = request_json("data.alpaca.markets", path, headers=self.headers)
+        return payload, dict(started_at_utc=started.isoformat(), sha256=digest,
+                             received_at_utc=pipeline.now().isoformat())
+
+def timestamp(value, received):
+    if not isinstance(value, str):
         return None
-    # Tradier docs show epoch seconds. Some payloads use epoch milliseconds.
-    if number >= 100_000_000_000:
-        number /= 1000
     try:
-        observed = datetime.fromtimestamp(number, timezone.utc)
-    except (ValueError, OSError, OverflowError):
-        return None
-    return observed.isoformat() if observed <= received else None
+        t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if t.tzinfo and t <= received:
+            return t.astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError):
+        pass
+    return None
 
-
-def listed_expirations(payload):
-    wrapper = payload.get("expirations")
-    if not isinstance(wrapper, dict):
-        raise CaptureError("option expiration inventory unavailable")
-    dates = wrapper.get("date", wrapper.get("expiration"))
-    if isinstance(dates, (str, dict)):
-        dates = [dates]
-    if not isinstance(dates, list) or not dates or len(dates) > 500:
-        raise CaptureError("option expiration inventory unavailable")
-    try:
-        parsed = {date.fromisoformat(row["date"] if isinstance(row, dict) else row).isoformat()
-                  for row in dates}
-    except (TypeError, ValueError, KeyError):
-        raise CaptureError("Invalid option expiration inventory") from None
-    return sorted(parsed)
-
-
-def option_row(row, expiry, received):
-    if not isinstance(row, dict):
-        raise CaptureError("Invalid contract object")
-    symbol = row.get("symbol")
-    match = OCC.fullmatch(symbol) if isinstance(symbol, str) else None
-    expiry_digits, side, strike_digits = match.groups() if match else (None, None, None)
-    strike = numeric(row.get("strike"))
-    if (not match or row.get("root_symbol") != SYMBOL or row.get("underlying") != SYMBOL
-            or row.get("expiration_date") != expiry or expiry[2:].replace("-", "") != expiry_digits
-            or row.get("option_type") != {"C": "call", "P": "put"}[side]
-            or strike is None or strike <= 0 or Decimal(str(strike)) * 1000 != int(strike_digits)):
-        raise CaptureError("option option identity mismatch")
-    multiplier = numeric(row.get("contract_size"))
-    if multiplier is not None and multiplier != 100:
-        raise CaptureError("option multiplier mismatch")
-    bid = numeric(row.get("bid"))
-    ask = numeric(row.get("ask"))
-    bid_time = epoch_clock(row.get("bid_date"), received)
-    ask_time = epoch_clock(row.get("ask_date"), received)
-    greeks = row.get("greeks")
-    greeks = greeks if isinstance(greeks, dict) else {}
-    updated = greeks.get("updated_at")
-    # Retain the provider's original Greek clock, but never infer its time zone.
-    if not isinstance(updated, str) or not re.fullmatch(r"[0-9TtZz .:+-]{1,40}", updated):
-        updated = None
-    return {
-        "symbol": SYMBOL, "contract_symbol": symbol, "trading_class": SYMBOL,
-        "expiry": expiry, "right": side, "strike": strike, "bid": bid, "ask": ask,
-        "bid_size": numeric(row.get("bidsize")), "ask_size": numeric(row.get("asksize")),
-        "bid_ts": bid_time, "ask_ts": ask_time, "quote_ts": bid_time if bid_time == ask_time else None,
-        "trade_ts": epoch_clock(row.get("trade_date"), received),
-        "multiplier": multiplier, "standard_contract": None,
-        "last": numeric(row.get("last")), "volume": numeric(row.get("volume")),
-        "open_interest": numeric(row.get("open_interest")),
-        "delta": numeric(greeks.get("delta")), "gamma": numeric(greeks.get("gamma")),
-        "iv": numeric(greeks.get("mid_iv")), "greeks_ts": None,
-        "greeks_source": "VENDOR" if greeks else None,
-        "vendor_greeks": {field: numeric(greeks.get(field)) for field in GREEKS},
-        "vendor_greeks_updated_at": updated,
-        "received_at_utc": received.isoformat(),
-    }
-
-
-def normalize_chain(payload, expiry, received):
-    wrapper = payload.get("options")
-    raw = wrapper.get("option") if isinstance(wrapper, dict) else None
-    if isinstance(raw, dict):
-        raw = [raw]
-    if not isinstance(raw, list) or len(raw) > 10_000:
-        raise CaptureError("Empty or unsupported option chain")
-    rows, seen = [], set()
-    for item in raw:
-        row = option_row(item, expiry, received)
-        key = row["strike"], row["right"]
-        if key in seen:
-            raise CaptureError("Duplicate option contract")
-        seen.add(key)
-        rows.append(row)
-    return rows
-
-
-def underlying_quote(payload, received):
-    wrapper = payload.get("quotes")
-    row = wrapper.get("quote") if isinstance(wrapper, dict) else None
-    if not isinstance(row, dict) or row.get("symbol") != SYMBOL or row.get("type") not in ({"index"} if SYMBOL == "XSP" else {"stock","etf"}):
-        return None
-    price = numeric(row.get("last"))
-    if price is None or price <= 0:
-        return None
-    return {
-        "symbol": SYMBOL, "price": price, "quote_ts": epoch_clock(row.get("trade_date"), received),
-        "source": SOURCE, "price_kind": "INDEX_LAST" if SYMBOL == "XSP" else "ETF_LAST"
-    }
-
-
-def bbo_status(row, slot, first, close):
-    bid, ask = row["bid"], row["ask"]
+def normalize(contract, item, expiry, received, slot):
+    match = OCC.fullmatch(contract)
+    if not match or match[1] != expiry[2:].replace("-", "") or not int(match[3]) or not isinstance(item,dict):
+        raise CaptureError("Unexpected contract or expiration")
+    q, t, g = (item.get(k) or {} for k in ("latestQuote","latestTrade","greeks"))
+    if not all(isinstance(v,dict) for v in (q,t,g)):
+        raise CaptureError("Malformed option snapshot")
+    bid, ask = numeric(q.get("bp")), numeric(q.get("ap"))
+    qt = timestamp(q.get("t"), received)
+    status = "INDICATIVE_ONLY"
     if bid is None or ask is None:
-        return "MISSING_SIDE"
-    if bid <= 0 or ask <= 0:
-        return "ZERO_OR_NEGATIVE_SIDE"
-    if bid == ask:
-        return "LOCKED"
-    if bid > ask:
-        return "CROSSED"
-    if row["bid_ts"] is None or row["ask_ts"] is None:
-        return "UNKNOWN_SIDE_CLOCK"
-    bid_at, ask_at = (datetime.fromisoformat(row[k]) for k in ("bid_ts", "ask_ts"))
-    if not all(first <= event < close for event in (bid_at, ask_at)):
-        return "SIDE_CLOCK_OUTSIDE_SESSION"
-    if min(bid_at, ask_at) < slot - QUOTE_DELAY:
-        return "STALE_SIDE_CLOCK"
-    if max(bid_at, ask_at) >= slot + QUOTE_DELAY:
-        return "SIDE_CLOCK_AFTER_TARGET_WINDOW"
-    return "CLOCKED_TWO_SIDED"
-
+        status = "MISSING_SIDE"
+    elif min(bid,ask) <= 0:
+        status = "NONPOSITIVE"
+    elif bid >= ask:
+        status = "LOCKED_OR_CROSSED"
+    elif not qt:
+        status = "UNKNOWN_CLOCK"
+    elif not slot <= datetime.fromisoformat(qt) < slot + timedelta(minutes=15):
+        status = "OUTSIDE_SLOT"
+    return dict(symbol=SYMBOL, contract_symbol=contract, expiry=expiry, right=match[2],
+                strike=int(match[3])/1000, bid=bid, ask=ask, bid_size=numeric(q.get("bs")),
+                ask_size=numeric(q.get("as")), quote_ts=qt, bbo_status=status,
+                last=numeric(t.get("p")), trade_ts=timestamp(t.get("t"),received),
+                received_at_utc=received.isoformat(), iv=numeric(item.get("impliedVolatility")),
+                greeks_ts=None, volume=None, open_interest=None, executable_quote=False,
+                **{k:numeric(g.get(k)) for k in ("delta","gamma","theta","vega","rho")})
 
 def collect(provider, slot, expiries, first, close):
-    requests, checks, quotes = [], [], []
-    listed, underlying = [], None
-    errors = {}
-    try:
-        raw, receipt = provider.get("expirations", symbol=SYMBOL, includeAllRoots="false")
-        requests.append(receipt)
-        listed = listed_expirations(raw)
-    except CaptureError as exc:
-        errors["expirations"] = str(exc)
+    quotes, requests, checks, errors = [], [], [], {}
     for expiry in expiries:
-        check = {"expiry": expiry, "status": "INVENTORY_UNAVAILABLE", "rows": 0, "bbo_counts": {}}
-        if listed and expiry not in listed:
-            check["status"] = "EXPIRY_NOT_LISTED"
-        if expiry in listed:
-            try:
-                raw, receipt = provider.get("chain", symbol=SYMBOL, expiration=expiry, greeks="false")
-                requests.append(receipt)
-                received = datetime.fromisoformat(receipt["received_at_utc"])
-                rows = normalize_chain(raw, expiry, received)
-                for row in rows:
-                    row["bbo_status"] = bbo_status(row, slot, first, close)
-                counts = Counter(row["bbo_status"] for row in rows)
-                rights = {row["right"] for row in rows if row["bbo_status"] == "CLOCKED_TWO_SIDED"}
-                check.update(rows=len(rows), bbo_counts=counts,
-                             status="CAPTURED" if rights == {"C", "P"} else "CHAIN_WITH_QUOTE_GAPS")
-                quotes.extend(rows)
-            except CaptureError as exc:
-                check.update(status="CHAIN_UNAVAILABLE", error=str(exc))
-        checks.append(check)
-    if SYMBOL == "XSP":
-        errors["underlying"] = "SANDBOX_INDEX_UNAVAILABLE"
-    elif listed:
+        seen, tokens, rows = set(), set(), []
+        params = dict(expiration_date=expiry, root_symbol=SYMBOL, limit=1000, feed="indicative")
         try:
-            raw, receipt = provider.get("underlying", symbols=SYMBOL)
-            requests.append(receipt)
-            underlying = underlying_quote(raw, datetime.fromisoformat(receipt["received_at_utc"]))
+            for page in range(12):
+                body, rec = provider.get("/v1beta1/options/snapshots/"+SYMBOL+"?"+urlencode(params))
+                received = datetime.fromisoformat(rec["received_at_utc"])
+                requests.append(dict(rec, expiry=expiry, page=page+1))
+                snapshots = body.get("snapshots")
+                if not isinstance(snapshots,dict):
+                    raise CaptureError("Missing snapshot map")
+                for contract,item in snapshots.items():
+                    if contract in seen:
+                        raise CaptureError("Duplicate contract")
+                    seen.add(contract)
+                    rows.append(normalize(contract,item,expiry,received,slot))
+                token = body.get("next_page_token")
+                if not token:
+                    break
+                if not isinstance(token,str) or token in tokens or len(token)>4096:
+                    raise CaptureError("Invalid pagination")
+                tokens.add(token)
+                params["page_token"]=token
+            else:
+                raise CaptureError("Page bound exceeded")
+            quotes.extend(rows)
+            rights = {r["right"] for r in rows if r["bbo_status"]=="INDICATIVE_ONLY"}
+            status = "BOTH_RIGHTS_OBSERVED" if rights=={"C","P"} else "QUOTE_GAPS"
         except CaptureError as exc:
-            errors["underlying"] = str(exc)
-
-    spot_at = datetime.fromisoformat(underlying["quote_ts"]) if underlying and underlying["quote_ts"] else None
-    spot_in_window = bool(spot_at and first <= spot_at < close
-                          and slot - QUOTE_DELAY <= spot_at < slot + QUOTE_DELAY)
-    observed = pipeline.now().isoformat()
-    packet = {
-        "schema_version": 1, "symbol": SYMBOL, "source": SOURCE, "source_kind": SOURCE_KIND,
-        "captured_at_utc": observed, "received_at_utc": observed, "underlying": underlying,
-        "target_slot_utc": slot.isoformat(), "expiration_dates": listed,
-        "expiry_inventory_complete": bool(listed), "quotes": quotes,
-        "requests": requests, "declared_delay_minutes": 15,
-    }
-    quality = {
-        "schema_version": 1, "lane": LANE, "source": SOURCE, "source_kind": SOURCE_KIND,
-        "session_et": slot.astimezone(ET).date().isoformat(),
-        "target_slot_et": slot.astimezone(ET).isoformat(), "target_slot_utc": slot.isoformat(),
-        "observed_at_utc": observed, "declared_delay_minutes": 15, "rows": len(quotes),
-        "checks": checks, "errors": errors, "underlying_clocked": spot_at is not None,
-        "underlying_clock_in_window": spot_in_window,
-        "status": "CAPTURED_DELAYED" if quotes and all(c["status"] == "CAPTURED" for c in checks)
-                  and spot_in_window else "DATA_PARTIAL" if quotes else "NO_QUOTES",
-        "research_gate": "DELAYED_OBSERVATION_ONLY", "exact_asof_verified": False,
-    }
+            errors[expiry]=str(exc)
+            rows=[]
+            status="UNAVAILABLE"
+        checks.append(dict(expiry=expiry,status=status,rows=len(rows),
+                           quote_counts=Counter(r["bbo_status"] for r in rows),
+                           delta_rows=sum(r["delta"] is not None for r in rows)))
+    spot=None
+    if SYMBOL=="SPY":
+        try:
+            body,rec=provider.get("/v2/stocks/SPY/quotes/latest?feed=iex")
+            requests.append(dict(rec,kind="SPY_IEX"))
+            q=body.get("quote")
+            if body.get("symbol")!="SPY" or not isinstance(q,dict):
+                raise CaptureError("Unverified SPY response")
+            spot=dict(symbol="SPY",source="IEX",bid=numeric(q.get("bp")),ask=numeric(q.get("ap")),
+                      quote_ts=timestamp(q.get("t"),datetime.fromisoformat(rec["received_at_utc"])),
+                      received_at_utc=rec["received_at_utc"])
+        except CaptureError as exc:
+            errors["underlying"]=str(exc)
+    else:
+        errors["underlying"]="INDEX_SPOT_NOT_PROVIDED"
+    in_window=bool(spot and spot["quote_ts"] and spot["bid"] and spot["ask"]
+                   and 0<spot["bid"]<=spot["ask"]
+                   and slot<=datetime.fromisoformat(spot["quote_ts"])<slot+timedelta(minutes=15))
+    observed=pipeline.now().isoformat()
+    base=dict(schema_version=2, symbol=SYMBOL, source=SOURCE, source_kind=SOURCE_KIND,
+              target_slot_utc=slot.isoformat(),trade_delay_minutes=15, executable_quote=False)
+    packet=dict(base,received_at_utc=observed,underlying=spot,quotes=quotes,requests=requests)
+    ok=all(c["status"]=="BOTH_RIGHTS_OBSERVED" for c in checks)
+    quality=dict(base,lane=LANE,session_et=slot.astimezone(ET).date().isoformat(),
+                 target_slot_et=slot.astimezone(ET).isoformat(),observed_at_utc=observed,
+                 rows=len(quotes),checks=checks,errors=errors,underlying_clock_in_window=in_window,
+                 status=("NO_QUOTES" if not quotes else "CAPTURED_INDICATIVE" if ok and in_window else "DATA_PARTIAL"),
+                 research_gate="INDICATIVE_ONLY_NOT_NBBO",exact_asof_verified=False)
     return packet, quality
 
 
@@ -482,10 +387,10 @@ def inventory(root, label, now, calendar):
         slot = calendar.session_open(label).to_pydatetime()
         close = calendar.session_close(label).to_pydatetime()
         while slot < close:
-            expected_poll = slot + timedelta(minutes=17)
+            expected_poll = slot + timedelta(minutes=2)
             observations = attempts.get(slot.isoformat(), [])
-            if any(r["status"] == "CAPTURED_DELAYED" for r in observations):
-                state = "CAPTURED_DELAYED"
+            if any(r["status"] == "CAPTURED_INDICATIVE" for r in observations):
+                state = "CAPTURED_INDICATIVE"
             elif observations:
                 state = observations[-1]["status"]
             elif now < expected_poll:
@@ -515,7 +420,7 @@ def run(mode):
             raise CaptureError("option automated retrieval and private retention rights unconfirmed")
         destination = DrivePrivateDestination()
         target = pipeline.remote()
-    provider = TradierSandbox(os.getenv("OPTION15_TRADIER_SANDBOX_TOKEN"))
+    provider = Alpaca()
     stamp = pipeline.now()
     session = market_slot(stamp, xc.get_calendar("XNYS"))
     if session is None:
@@ -535,9 +440,9 @@ def run(mode):
     print(json.dumps(public))
     if quality["status"] == "DATA_PARTIAL":
         print("::warning title=DATA_PARTIAL::Check chain, side clocks and underlying coverage.")
-        if SYMBOL == "XSP" and all(c["status"] == "CAPTURED" for c in quality["checks"]):
-            return 0  # quote capture only; no index in sandbox
-    return 0 if quality["status"] == "CAPTURED_DELAYED" else 2
+        if SYMBOL == "XSP" and all(c["status"] == "BOTH_RIGHTS_OBSERVED" for c in quality["checks"]):
+            return 0  # quote capture only; no index level available
+    return 0 if quality["status"] == "CAPTURED_INDICATIVE" else 2
 
 
 def main():

@@ -1,12 +1,10 @@
-name: SPY and XSP 15-minute delayed quick scan
+name: SPY and XSP 15-minute Alpaca indicative scan
 on:
   workflow_dispatch:
   schedule:
-    - cron: '47 9 * * 1-5'
+    - cron: '32,47 9 * * 1-5'
       timezone: America/New_York
     - cron: '2,17,32,47 10-15 * * 1-5'
-      timezone: America/New_York
-    - cron: '2 16 * * 1-5'
       timezone: America/New_York
 permissions:
   contents: read
@@ -27,9 +25,17 @@ jobs:
     env:
       OPTION15_ROOT: ${{ matrix.root }}
     runs-on: ubuntu-latest
-    environment: options-sandbox
     timeout-minutes: 8
     steps:
+      - name: Require configured paper keys
+        env:
+          KEY: ${{ secrets.APCA_API_KEY_ID }}
+          SECRET: ${{ secrets.APCA_API_SECRET_KEY }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$SECRET" ]; then
+            echo "::error::Alpaca paper credentials missing"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -42,11 +48,13 @@ jobs:
       - if: github.event_name == 'workflow_dispatch'
         run: python option15.py probe
         env:
-          OPTION15_TRADIER_SANDBOX_TOKEN: ${{ secrets.OPTION15_TRADIER_SANDBOX_TOKEN }}
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
       - if: github.event_name == 'schedule'
         run: python option15.py cloud
         env:
-          OPTION15_TRADIER_SANDBOX_TOKEN: ${{ secrets.OPTION15_TRADIER_SANDBOX_TOKEN }}
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
           OPTION15_STORAGE_AUTHORIZED: ${{ vars.OPTION15_STORAGE_AUTHORIZED }}
           DRIVE_TOKEN: ${{ secrets.DRIVE_TOKEN }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
