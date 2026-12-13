@@ -47,3 +47,8 @@ Fifteen government economic series cover Fed assets, Wednesday-level TGA, ON RRP
 See `TERMINAL_INTRADAY.md` for elapsed-hour window rules and HK lunch gaps. The comparison view can switch between daily and core15m bars.
 
 Run `python -m unittest discover -s tests -p 'test*terminal*.py' -v` and `node --test tests/test_terminal_frontend.cjs`. The full existing repository test matrix installs the requirements files before running all tests. Publishing should only be considered complete after the workflow's matching-commit Pages build and actual public JSON/assets/functional UI have been verified.
+
+## XSP research (#sps)
+The client derives dated SPY market context and VD observations from completed public bars and macro observations. SPY is a proxy for the historical SPX regime. VD1/3 have no verified public VIX/model feed. VD10 uses the trailing aligned panel with a cooldown reset after 20 quiet sessions. Missing endpoints remain missing. The existing ETF directory refresh adds SPMO, XMMO and PDP.
+The frozen 2020–October 2026 aggregates include the five width combinations, coverage, annual splits and the VD review. These are in-sample research. They never seed forward returns. A/B CSV parsing is in browser memory only, with no upload, account fields, persistence or order capability. Import one verified settled spread per strategy per US entry session after the rules freeze. The template uses gross credit in points and total USD fees. The client checks structure and widths but cannot verify Rule C, delta, exchange holidays or actual fills.
+Test with node --test tests/test_terminal_frontend.cjs tests/test_sps.cjs.

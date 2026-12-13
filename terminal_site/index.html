@@ -13,8 +13,8 @@
       content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>市場研究台 · William's Market Lab</title>
-    <link rel="stylesheet" href="./style.css?v=weekly20261118" />
-    <script src="./app.js?v=weekly20261118" defer></script>
+    <link rel="stylesheet" href="./style.css?v=sps20261213" />
+    <script src="./app.js?v=sps20261213" defer></script>
   </head>
   <body>
     <header class="header">
@@ -40,6 +40,7 @@
         <nav aria-label="市場及工具">
           <a data-tab="overview" href="#overview">◈ <span>市場總覽</span></a>
           <a data-tab="us" href="#us">US <span>美股</span></a>
+          <a data-tab="sps" href="#sps">SP <span>XSP 認沽價差</span></a>
           <a data-tab="hk" href="#hk">HK <span>港股</span></a>
           <a data-tab="crypto" href="#crypto">₿ <span>加密貨幣</span></a>
           <a data-tab="fx" href="#fx">⇄ <span>外匯</span></a>
@@ -82,6 +83,38 @@
           id="quote-strip"
           aria-label="核心市場概況"
         ></section>
+<section class="view" id="sps-view" hidden>
+ <div class="sp-head">
+  <div><small id="sps-status">等待收市資料</small><h2 id="sps-state">未核實</h2><div id="sps-desc"></div>
+  <svg id="sps-chart" viewBox="0 0 400 90" role="img" aria-label="SPY 過去二百日調整收市，虛線為最新均價"></svg>
+  <small>200 日調整收市價 · 虛線為最新 SMA200</small></div>
+  <div><small>VD4　低於年線嘅板塊</small><h2 id="sps-breadth">—</h2><small>VD11　SPY 震盪狀態</small><h3 id="sps-vd">—</h3></div>
+ </div>
+ <p>市況用 SPY 調整收市價作參考。下方 XSP 回測用 SPX 指數，兩者可以有差異。訊號只作研究，唔代表已開倉。</p>
+ <div class="sp-panels"><article class="panel">
+ <h2>VD 訊號 <small>點開睇定義</small></h2><div id="sps-signals"></div>
+ <p>每行按資料日計。美債息與融資數據用 FRED 觀察日，發佈可能滯後。ETF 價格用網站公開日線。缺資料唔當作解除警報。</p></article>
+ <div>
+ <article class="panel">
+ <h2>A / B 前瞻測試 <small>只限本機</small></h2>
+ <p>兩組喺 SPX 年線上方都用 W15。年線或以下，A 用 W5，B 用 W10。只按你匯入嘅前瞻紀錄統計，舊交易簿同歷史回測分開。</p>
+ <div id="sps-log"></div>
+ <div class="sp-actions"><button class="button" id="sps-template">下載 CSV 範本</button><label class="button">匯入本機 CSV<input id="sps-csv" type="file" accept=".csv" hidden></label></div>
+ <small id="sps-msg" role="status">未連接交易簿。檔案唔會上傳，重載後清除。</small>
+ <details><summary>紀錄格式及限制</summary><p>只填 2026-12-13 定稿後已結算、通過 Rule C 嘅研究樣本。用美國交易日 YYYY-MM-DD，策略 A/B，SPX 狀態 UP/DOWN。依次填短、長腿行使價，兩腿淨收入點數、合計費用美元、XSP 到期結算點數。一日每組最多一筆。請自行核實下一交易日、Delta、報價、事件同結算。頁面檢查格式、翼距同重複日期，無法獨立確認成交。唔好加入戶口資料。</p></details>
+ </article>
+ <article class="panel">
+ <h2>回測資料庫 <small>2020.01 – 2026.10</small></h2>
+ <select id="sps-window" aria-label="回測窗口"></select>
+ <div id="sps-matrix"></div>
+ <p>按入場年份。2026 年只到 10 月 23 日入場，26 日到期。每組各用可核實歷史報價；共同樣本只計五組同日有交易。大跌覆蓋係有交易嘅日數／合資格日內 SPX 到期收市跌逾 2% 嘅日數。回撤只按到期損益，未計日內浮虧。</p>
+ <details open><summary>策略與成本</summary><p>前收高於 SPX 200 日線用 |Δ| 0.10，否則 0.20。09:45 ET 揀最接近目標、相差不超過 0.02 嘅短 Put，買入同到期較低行使價 Put。09:46 用短腿 bid 減長腿 ask，須有正權利金。1 DTE 持有到期，每日一組，最多兩組重疊。Rule C 排除入場或到期遇 FOMC，以及到期遇 CPI 或非農。每點 US$100，扣 US$1.44，歷史結算用 SPX 收市 ÷ 10 作近似。</p></details>
+ <details><summary>點解唔可以只睇盈利排名？</summary><p>五組共同 785 日只包括 48 個大跌日中嘅 11 日。年線下 W5、W10、W15 各有 197、178、40 筆。年線上 W15 有 795 筆來自補充實價。以模型替代呢批保護腿會低估合計成本 US$2,681，所以模擬冇混入表內。</p>
+ <p>同日比較下方 178 筆，B 比 A 多賺 US$2,112。剔除 2022 年只餘 US$1,002，95% 區間 −234 至 +2,427。最初 75 種組合未確立經多重比較修正嘅優勢。A、B 係事後組合，未有獨立樣本外驗證。</p></details>
+ <details><summary>VD、止蝕同展期研究</summary><p>VD11 例外版保留上方，年線下只喺亮燈時入場。B 回撤收窄，但少賺 US$2,902；A 回撤擴大。VD3、4、5、6、10、11 對 A/B 嘅 12 個每筆平均差額區間都跨零。下方分組 ON 分別代表 VD3 高於 20%、VD4＊至少五個失守（探索）、VD5 少於三個通過、VD6 前值上升、VD10 停開期、VD11 跌後打橫。VD6 缺一日。所有分組獨立，唔可以跨訊號加總。</p>
+ <p>較早 W15 上方獨立測試用 933 筆，Hold +US$7,742，短腿升至 10 倍觸發兩腿止蝕 −US$1,607。W5 熊市止蝕、權利金選約未確立穩定改善。只平短腿後嘅 G1–G5 退出方法，點估計亦落後兩個對照。對角價差同逐日展期不屬本表，未核實完整成交鏈。XSP 現金結算。</p></details>
+ </article></div></div>
+</section>
         <section class="view" id="overview">
           <div class="overview-grid">
             <article class="panel summary-panel">

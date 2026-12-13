@@ -79,6 +79,7 @@
     "#329c94",
   ];
   const views = {
+    sps: ["XSP 認沽價差", "SPS RESEARCH", "市況訊號、前瞻紀錄與歷史回測"],
     overview: ["市場總覽", "MARKET OVERVIEW", "跨市場一齊睇，先知強弱喺邊。"],
     us: ["美股強弱", "US EQUITIES", "按已成功收集嘅標的排名，唔代表全美股。"],
     hk: ["港股強弱", "HONG KONG", "港元價格獨立記錄，留意各自交易日。"],
@@ -1306,8 +1307,718 @@
       else step.removeAttribute("aria-current");
     });
   }
+  // SPS research. Run only on #sps. No broker access or user data in public assets.
+  const spsHistory = {
+    "全期 · 各自樣本": [
+      ["A", 1132, 11549.92, 10.2, 1338.6, -1152.44, 27, 48],
+      ["B", 1113, 13795.28, 12.39, 1799.64, -1152.44, 21, 48],
+      ["C", 928, 8818.68, 9.5, 2939.48, -981.44, 17, 48],
+      ["D", 1098, 5237.88, 4.77, 1974.16, -489.44, 26, 48],
+      ["E", 975, 8954.0, 9.18, 1337.52, -1152.44, 15, 48],
+    ],
+    "年份 2020": [
+      ["A", 125, 713.0, 5.7, 1338.6, -516.44, 10, 19],
+      ["B", 119, 1352.64, 11.37, 982.28, -516.44, 8, 19],
+      ["C", 105, 800.8, 7.63, 994.28, -518.44, 6, 19],
+      ["D", 125, 33.0, 0.26, 1366.6, -481.44, 10, 19],
+      ["E", 105, 334.8, 3.19, 1092.6, -516.44, 7, 19],
+    ],
+    "年份 2021": [
+      ["A", 109, 820.04, 7.52, 505.68, -498.44, 1, 3],
+      ["B", 109, 820.04, 7.52, 505.68, -498.44, 1, 3],
+      ["C", 101, 448.56, 4.44, 525.12, -500.44, 1, 3],
+      ["D", 109, 155.04, 1.42, 599.12, -488.44, 1, 3],
+      ["E", 109, 820.04, 7.52, 505.68, -498.44, 1, 3],
+    ],
+    "年份 2022": [
+      ["A", 129, 2211.24, 17.14, 1274.64, -481.44, 7, 16],
+      ["B", 125, 3077.0, 24.62, 1799.64, -905.44, 5, 16],
+      ["C", 118, 3236.08, 27.42, 1799.64, -905.44, 5, 16],
+      ["D", 128, 2215.68, 17.31, 1274.64, -483.44, 7, 16],
+      ["E", 39, -48.16, -1.23, 697.68, -561.44, 1, 16],
+    ],
+    "年份 2023": [
+      ["A", 193, 2446.08, 12.67, 395.44, -395.44, 0, 1],
+      ["B", 193, 2692.08, 13.95, 395.44, -395.44, 0, 1],
+      ["C", 193, 2555.08, 13.24, 396.44, -396.44, 0, 1],
+      ["D", 193, 1786.08, 9.25, 398.44, -398.44, 0, 1],
+      ["E", 186, 2226.16, 11.97, 395.44, -395.44, 0, 1],
+    ],
+    "年份 2024": [
+      ["A", 200, 1198.0, 5.99, 1337.52, -708.44, 3, 3],
+      ["B", 200, 1198.0, 5.99, 1337.52, -708.44, 3, 3],
+      ["C", 181, 1027.36, 5.68, 905.76, -709.44, 2, 3],
+      ["D", 195, 327.2, 1.68, 1126.52, -483.44, 3, 3],
+      ["E", 200, 1198.0, 5.99, 1337.52, -708.44, 3, 3],
+    ],
+    "年份 2025": [
+      ["A", 205, 1314.8, 6.41, 1283.88, -1152.44, 5, 5],
+      ["B", 200, 2276.0, 11.38, 1283.88, -1152.44, 3, 5],
+      ["C", 147, 1246.32, 8.48, 1287.96, -981.44, 2, 5],
+      ["D", 194, 231.64, 1.19, 1365.32, -489.44, 4, 5],
+      ["E", 178, 1294.68, 7.27, 1283.88, -1152.44, 2, 5],
+    ],
+    "年份 2026": [
+      ["A", 171, 2846.76, 16.65, 875.88, -612.44, 1, 1],
+      ["B", 167, 2379.52, 14.25, 1339.88, -908.44, 1, 1],
+      ["C", 83, -495.52, -5.97, 2207.96, -908.44, 1, 1],
+      ["D", 154, 489.24, 3.18, 1282.76, -489.44, 1, 1],
+      ["E", 158, 3128.48, 19.8, 706.6, -612.44, 1, 1],
+    ],
+    年線下方: [
+      ["A", 197, 3916.32, 19.88, 1274.64, -452.44, 14, 27],
+      ["B", 178, 6161.68, 34.62, 1799.64, -908.44, 8, 27],
+      ["C", 178, 6161.68, 34.62, 1799.64, -908.44, 8, 27],
+      ["D", 197, 3916.32, 19.88, 1274.64, -452.44, 14, 27],
+      ["E", 40, 1320.4, 33.01, 561.44, -561.44, 2, 27],
+    ],
+    年線上方: [
+      ["A", 935, 7633.6, 8.16, 1337.52, -1152.44, 13, 21],
+      ["B", 935, 7633.6, 8.16, 1337.52, -1152.44, 13, 21],
+      ["C", 750, 2657.0, 3.54, 1792.72, -981.44, 9, 21],
+      ["D", 901, 1321.56, 1.47, 1502.36, -489.44, 12, 21],
+      ["E", 935, 7633.6, 8.16, 1337.52, -1152.44, 13, 21],
+    ],
+    "共同 785 日": [
+      ["A", 785, 4472.6, 5.7, 1869.72, -1152.44, 11, 48],
+      ["B", 785, 4831.6, 6.15, 1869.72, -1152.44, 11, 48],
+      ["C", 785, 3905.6, 4.98, 1792.72, -981.44, 11, 48],
+      ["D", 785, 1272.6, 1.62, 1413.72, -489.44, 11, 48],
+      ["E", 785, 4936.6, 6.29, 1869.72, -1152.44, 11, 48],
+    ],
+    "剔除 2022": [
+      ["A", 1003, 9338.68, 9.31, 1338.6, -1152.44, 20, 32],
+      ["B", 988, 10718.28, 10.85, 1339.88, -1152.44, 16, 32],
+      ["C", 810, 5582.6, 6.89, 2939.48, -981.44, 12, 32],
+      ["D", 970, 3022.2, 3.12, 1974.16, -489.44, 19, 32],
+      ["E", 936, 9002.16, 9.62, 1337.52, -1152.44, 14, 32],
+    ],
+    "VD11 例外版": [
+      ["A", 1043, 9946.08, 9.54, 1542.0, -1152.44, 24, 35],
+      ["B", 1028, 10893.68, 10.6, 1337.52, -1152.44, 19, 35],
+      ["C", 843, 5917.08, 7.02, 2701.16, -981.44, 15, 35],
+      ["D", 1009, 3634.04, 3.6, 2261.96, -489.44, 23, 35],
+      ["E", 952, 8522.12, 8.95, 1337.52, -1152.44, 14, 35],
+    ],
+    "VD11 例外版 · 2020": [
+      ["A", 120, 954.2, 7.95, 982.28, -516.44, 9, 13],
+      ["B", 116, 1124.96, 9.7, 982.28, -516.44, 8, 13],
+      ["C", 102, 573.12, 5.62, 994.28, -518.44, 6, 13],
+      ["D", 120, 274.2, 2.28, 991.28, -481.44, 9, 13],
+      ["E", 105, 334.8, 3.19, 1092.6, -516.44, 7, 13],
+    ],
+    "VD11 例外版 · 2021": [
+      ["A", 109, 820.04, 7.52, 505.68, -498.44, 1, 3],
+      ["B", 109, 820.04, 7.52, 505.68, -498.44, 1, 3],
+      ["C", 101, 448.56, 4.44, 525.12, -500.44, 1, 3],
+      ["D", 109, 155.04, 1.42, 599.12, -488.44, 1, 3],
+      ["E", 109, 820.04, 7.52, 505.68, -498.44, 1, 3],
+    ],
+    "VD11 例外版 · 2022": [
+      ["A", 69, 1015.64, 14.72, 828.64, -481.44, 5, 9],
+      ["B", 66, 1519.96, 23.03, 937.32, -581.44, 3, 9],
+      ["C", 59, 1679.04, 28.46, 818.64, -581.44, 3, 9],
+      ["D", 68, 1020.08, 15.0, 818.2, -483.44, 5, 9],
+      ["E", 23, -181.12, -7.87, 643.52, -481.44, 0, 9],
+    ],
+    "VD11 例外版 · 2023": [
+      ["A", 184, 2137.04, 11.61, 395.44, -395.44, 0, 1],
+      ["B", 184, 2280.04, 12.39, 395.44, -395.44, 0, 1],
+      ["C", 184, 2143.04, 11.65, 396.44, -396.44, 0, 1],
+      ["D", 184, 1477.04, 8.03, 398.44, -398.44, 0, 1],
+      ["E", 179, 1927.24, 10.77, 395.44, -395.44, 0, 1],
+    ],
+    "VD11 例外版 · 2024": [
+      ["A", 200, 1198.0, 5.99, 1337.52, -708.44, 3, 3],
+      ["B", 200, 1198.0, 5.99, 1337.52, -708.44, 3, 3],
+      ["C", 181, 1027.36, 5.68, 905.76, -709.44, 2, 3],
+      ["D", 195, 327.2, 1.68, 1126.52, -483.44, 3, 3],
+      ["E", 200, 1198.0, 5.99, 1337.52, -708.44, 3, 3],
+    ],
+    "VD11 例外版 · 2025": [
+      ["A", 196, 811.76, 4.14, 1542.0, -1152.44, 5, 5],
+      ["B", 191, 1508.96, 7.9, 1283.88, -1152.44, 3, 5],
+      ["C", 138, 479.28, 3.47, 1287.96, -981.44, 2, 5],
+      ["D", 185, -271.4, -1.47, 1653.12, -489.44, 4, 5],
+      ["E", 178, 1294.68, 7.27, 1283.88, -1152.44, 2, 5],
+    ],
+    "VD11 例外版 · 2026": [
+      ["A", 165, 3009.4, 18.24, 706.6, -612.44, 1, 1],
+      ["B", 162, 2441.72, 15.07, 908.44, -908.44, 1, 1],
+      ["C", 78, -433.32, -5.56, 1969.64, -908.44, 1, 1],
+      ["D", 148, 651.88, 4.4, 1003.0, -489.44, 1, 1],
+      ["E", 158, 3128.48, 19.8, 706.6, -612.44, 1, 1],
+    ],
+    "下方 · VD3 ON": [
+      ["A", 101, 2098.56, 20.78, 651.96, -449.44, 10, 21],
+      ["B", 86, 3576.16, 41.58, 610.64, -581.44, 5, 21],
+      ["C", 86, 3576.16, 41.58, 610.64, -581.44, 5, 21],
+      ["D", 101, 2098.56, 20.78, 651.96, -449.44, 10, 21],
+      ["E", 6, 76.36, 12.73, 222.44, -222.44, 1, 21],
+    ],
+    "下方 · VD3 OFF": [
+      ["A", 96, 1817.76, 18.94, 1179.2, -452.44, 4, 6],
+      ["B", 92, 2585.52, 28.1, 1722.2, -908.44, 3, 6],
+      ["C", 92, 2585.52, 28.1, 1722.2, -908.44, 3, 6],
+      ["D", 96, 1817.76, 18.94, 1179.2, -452.44, 4, 6],
+      ["E", 34, 1244.04, 36.59, 561.44, -561.44, 1, 6],
+    ],
+    "下方 · VD4＊ ON": [
+      ["A", 137, 3414.72, 24.92, 866.76, -449.44, 12, 23],
+      ["B", 123, 5168.88, 42.02, 1288.76, -905.44, 7, 23],
+      ["C", 123, 5168.88, 42.02, 1288.76, -905.44, 7, 23],
+      ["D", 137, 3414.72, 24.92, 866.76, -449.44, 12, 23],
+      ["E", 15, 561.4, 37.43, 222.44, -222.44, 1, 23],
+    ],
+    "下方 · VD4＊ OFF": [
+      ["A", 60, 501.6, 8.36, 1334.52, -452.44, 2, 4],
+      ["B", 55, 992.8, 18.05, 1339.88, -908.44, 1, 4],
+      ["C", 55, 992.8, 18.05, 1339.88, -908.44, 1, 4],
+      ["D", 60, 501.6, 8.36, 1334.52, -452.44, 2, 4],
+      ["E", 25, 759.0, 30.36, 561.44, -561.44, 1, 4],
+    ],
+    "下方 · VD5 ON": [
+      ["A", 133, 2546.48, 19.15, 1384.36, -449.44, 9, 19],
+      ["B", 114, 4269.84, 37.45, 1339.88, -908.44, 3, 19],
+      ["C", 114, 4269.84, 37.45, 1339.88, -908.44, 3, 19],
+      ["D", 133, 2546.48, 19.15, 1384.36, -449.44, 9, 19],
+      ["E", 22, 1270.32, 57.74, 58.44, -58.44, 0, 19],
+    ],
+    "下方 · VD5 OFF": [
+      ["A", 64, 1369.84, 21.4, 1112.76, -452.44, 5, 8],
+      ["B", 64, 1891.84, 29.56, 1672.76, -905.44, 5, 8],
+      ["C", 64, 1891.84, 29.56, 1672.76, -905.44, 5, 8],
+      ["D", 64, 1369.84, 21.4, 1112.76, -452.44, 5, 8],
+      ["E", 18, 50.08, 2.78, 561.44, -561.44, 2, 8],
+    ],
+    "下方 · VD6 ON": [
+      ["A", 103, 1548.68, 15.04, 1274.64, -452.44, 7, 14],
+      ["B", 95, 1643.2, 17.3, 1799.64, -908.44, 5, 14],
+      ["C", 95, 1643.2, 17.3, 1799.64, -908.44, 5, 14],
+      ["D", 103, 1548.68, 15.04, 1274.64, -452.44, 7, 14],
+      ["E", 13, 50.28, 3.87, 561.44, -561.44, 1, 14],
+    ],
+    "下方 · VD6 OFF": [
+      ["A", 93, 2333.08, 25.09, 906.96, -449.44, 7, 13],
+      ["B", 82, 4470.92, 54.52, 551.44, -551.44, 3, 13],
+      ["C", 82, 4470.92, 54.52, 551.44, -551.44, 3, 13],
+      ["D", 93, 2333.08, 25.09, 906.96, -449.44, 7, 13],
+      ["E", 27, 1270.12, 47.04, 222.44, -222.44, 1, 13],
+    ],
+    "下方 · VD10 ON": [
+      ["A", 28, 167.68, 5.99, 457.32, -449.44, 3, 9],
+      ["B", 23, 871.88, 37.91, 551.44, -551.44, 1, 9],
+      ["C", 23, 871.88, 37.91, 551.44, -551.44, 1, 9],
+      ["D", 28, 167.68, 5.99, 457.32, -449.44, 3, 9],
+      ["E", 7, 455.92, 65.13, 0.0, 52.56, 0, 9],
+    ],
+    "下方 · VD10 OFF": [
+      ["A", 169, 3748.64, 22.18, 1274.64, -452.44, 11, 18],
+      ["B", 155, 5289.8, 34.13, 1799.64, -908.44, 7, 18],
+      ["C", 155, 5289.8, 34.13, 1799.64, -908.44, 7, 18],
+      ["D", 169, 3748.64, 22.18, 1274.64, -452.44, 11, 18],
+      ["E", 33, 864.48, 26.2, 561.44, -561.44, 2, 18],
+    ],
+    "下方 · VD11 ON": [
+      ["A", 108, 2312.48, 21.41, 1001.48, -449.44, 11, 14],
+      ["B", 93, 3260.08, 35.05, 908.44, -908.44, 6, 14],
+      ["C", 93, 3260.08, 35.05, 908.44, -908.44, 6, 14],
+      ["D", 108, 2312.48, 21.41, 1001.48, -449.44, 11, 14],
+      ["E", 17, 888.52, 52.27, 222.44, -222.44, 1, 14],
+    ],
+    "下方 · VD11 OFF": [
+      ["A", 89, 1603.84, 18.02, 1274.64, -452.44, 3, 13],
+      ["B", 85, 2901.6, 34.14, 1799.64, -905.44, 2, 13],
+      ["C", 85, 2901.6, 34.14, 1799.64, -905.44, 2, 13],
+      ["D", 89, 1603.84, 18.02, 1274.64, -452.44, 3, 13],
+      ["E", 23, 431.88, 18.78, 561.44, -561.44, 1, 13],
+    ],
+  };
+  const spsSectors = "XLB XLE XLF XLI XLK XLP XLU XLV XLY".split(" ");
+  const spsMomentum = ["MTUM", "SPMO", "XMMO", "PDP"];
+  const avg = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+  function spsCorr(x, y) {
+    const a = avg(x),
+      b = avg(y);
+    let xx = 0,
+      yy = 0,
+      xy = 0;
+    x.forEach((v, i) => {
+      xx += (v - a) ** 2;
+      yy += (y[i] - b) ** 2;
+      xy += (v - a) * (y[i] - b);
+    });
+    return { beta: xy / yy, r: xy / Math.sqrt(xx * yy) };
+  }
+  function spsFlip(prices) {
+    // OLS residuals on SPY with the beta estimated through t-1.
+    const ret = prices.map((a) => a.slice(1).map((x, i) => x / a[i] - 1)),
+      market = ret[0];
+    const res = ret
+      .slice(1)
+      .map((x) =>
+        x
+          .slice(126)
+          .map(
+            (v, i) =>
+              v -
+              market[i + 126] *
+                spsCorr(x.slice(i, i + 126), market.slice(i, i + 126)).beta,
+          ),
+      );
+    const counts = [];
+    for (let t = 20; t <= res[0].length; t++) {
+      const c = [];
+      res.forEach((x, i) =>
+        res
+          .slice(0, i)
+          .forEach((y) =>
+            c.push(spsCorr(x.slice(t - 20, t), y.slice(t - 20, t)).r),
+          ),
+      );
+      if (c.some((v) => !finite(v))) return null;
+      counts.push(c);
+    }
+    const flips = counts
+      .slice(5)
+      .map((x, i) => x.filter((v, j) => v > 0.15 && counts[i][j] < -0.15).length);
+    // Require a quiet interval to remove dependency on pre-window cooldown.
+    let last = -Infinity,
+      known = false,
+      quiet = 0;
+    for (let i = 1; i < flips.length; i++) {
+      if (flips[i] >= 2 && flips[i - 1] < 2) {
+        if (known && i - last > 20) last = i;
+        quiet = 0;
+      } else if (++quiet >= 20) known = true;
+    }
+    if (!known || flips.length < 31) return null;
+    return [flips.at(-1), Math.max(0, 10 - (flips.length - 1 - last))];
+  }
+  function spsState(assets, macro) {
+    const get = (s) => assets.find((x) => x.symbol === s);
+    const bars = (a) =>
+      a?.series?.filter(
+        (x) =>
+          x.date <= a.analytics_asof &&
+          x.close > 0 &&
+          finite(x.close) &&
+          (!a.analytics_partial || x.date < a.analytics_asof),
+      ) || [];
+    const spy = get("SPY"),
+      dates = bars(spy).map((x) => x.date);
+    const aligned = (s, n) => {
+      const a = get(s),
+        b = bars(a).slice(-n);
+      if (
+        !a?.analytics_basis?.includes("adjusted daily close") ||
+        b.length !== n ||
+        dates.length < n ||
+        !b.every((v, i) => v.date === dates.at(i - n))
+      )
+        return null;
+      return b.map((x) => x.close);
+    };
+    const date = dates.at(-1),
+      signals = [];
+    const add = (name, value, info, asof = date) =>
+      signals.push([name, value ?? "資料不足", info, value == null ? "—" : asof]);
+    const p = aligned("SPY", 200),
+      price = p?.at(-1),
+      ma = p && avg(p);
+    let gap = null,
+      draw = null,
+      er = null,
+      vd = null;
+    if (p) {
+      gap = price / ma - 1;
+      draw = price / Math.max(...p.slice(-63)) - 1;
+      const path = p.slice(-11),
+        dist = path
+          .slice(1)
+          .reduce((s, x, i) => s + Math.abs(Math.log(x / path[i])), 0);
+      if (dist > 0) {
+        er = Math.abs(Math.log(price / p.at(-11))) / dist;
+        vd = draw <= -0.05 + 1e-12 && er <= 0.35;
+      }
+    }
+    const sectors = spsSectors.map((x) => aligned(x, 201));
+    let breadth = null,
+      change = null,
+      below = null,
+      flip = null;
+    if (sectors.every(Boolean)) {
+      const before = sectors.filter(
+        (x) => x.at(-2) > avg(x.slice(0, 200)),
+      ).length;
+      breadth = sectors.filter((x) => x.at(-1) > avg(x.slice(1))).length;
+      below = sectors.filter((x) => x.at(-1) < avg(x.slice(1))).length;
+      change =
+        before +
+        " → " +
+        breadth +
+        (before >= 5 && breadth <= 4 ? " · 新觸發" : " · 無新觸發");
+      const n = Math.min(dates.length, 400),
+        all = ["SPY", ...spsSectors].map((s) => aligned(s, n));
+      if (n >= 184 && all.every(Boolean)) flip = spsFlip(all);
+    }
+    add(
+      "VD1　高波幅候選",
+      null,
+      "SPY 低於年線兼 VIX > VIX3M。公開源未接波幅指數，完整評分未核實。",
+    );
+    add(
+      "VD2　廣度轉弱",
+      change,
+      "九板塊站上年線嘅數目由至少 5 跌到 4 或以下。只記穿越日，觀察期 14 日。",
+    );
+    add(
+      "VD3　14 日預測",
+      null,
+      "SPY RV10 同 VIX 模型。20% 係年化波幅警戒線，未接核實預測。",
+    );
+    add(
+      "VD4　年線下板塊",
+      below == null ? null : below + " / 9",
+      "九個原有板塊 ETF 低於各自 200 日線嘅數目。",
+    );
+    const momentum = spsMomentum.map((s) => aligned(s, 30));
+    const ranks = momentum.every(Boolean)
+      ? momentum.map(
+          (x) =>
+            x.filter((v) => v < x.at(-1)).length +
+            (1 + x.filter((v) => v === x.at(-1)).length) / 2,
+        )
+      : null;
+    add(
+      "VD5　動能廣度",
+      ranks ? ranks.filter((x) => x > 18).length + " / 4" : null,
+      "MTUM、SPMO、XMMO、PDP 近 30 日排名嚴格高於 60%。SCS 放行要求至少 3 隻。",
+    );
+    const series = (id) =>
+      new Map(
+        (macro?.series?.find((x) => x.id === id)?.observations || [])
+          .filter((x) => finite(x.value))
+          .map((x) => [x.date, x.value]),
+      );
+    const bp = (x) => (x > 0 ? "+" : "") + x + " bp";
+    const lag = (id) => {
+      const m = series(id),
+        i = dates.findLastIndex((d) => m.has(d));
+      if (i < 0) return [];
+      if (i < 20 || !m.has(dates[i - 20]))
+        return [dates[i], m.get(dates[i]), null];
+      return [
+        dates[i],
+        m.get(dates[i]),
+        Math.round(100 * (m.get(dates[i]) - m.get(dates[i - 20]))),
+      ];
+    };
+    const [two, twoRate, step] = lag("DGS2"),
+      [ten, rate, delta] = lag("DGS10");
+    add(
+      "VD6　兩年債息",
+      two
+        ? twoRate.toFixed(2) + "% · " + (step == null ? "20日缺值" : bp(step))
+        : null,
+      "美國兩年期國債息相隔 20 個 SPY 交易日嘅變動。",
+      two,
+    );
+    const sofr = series("SOFR"),
+      iorb = series("IORB");
+    const spread = dates.map((d) =>
+      sofr.has(d) && iorb.has(d)
+        ? Math.round((sofr.get(d) - iorb.get(d)) * 100)
+        : null,
+    );
+    const j = spread.findLastIndex(finite);
+    for (const l of [5, 0]) {
+      const val = (i) =>
+        finite(spread[i]) && finite(spread[i - l])
+          ? spread[i] - (l ? spread[i - l] : 0)
+          : null;
+      const v = val(j),
+        prev = val(j - 1);
+      add(
+        l ? "VD7　息差擴闊" : "VD8　融資息差",
+        finite(v)
+          ? bp(v) +
+              (prev == null
+                ? " · 前值缺失"
+                : prev < 5 && v >= 5
+                  ? " · 新觸發"
+                  : " · 無新觸發")
+          : null,
+        (l ? "SOFR − IORB 相隔五個交易日嘅變動" : "SOFR − IORB 水平") +
+          "，由低於 +5 bp 升至至少 +5 bp。",
+        dates[j],
+      );
+    }
+    add(
+      "VD9　十年債息",
+      ten
+        ? rate.toFixed(2) + "% · " + (delta == null ? "20日缺值" : bp(delta))
+        : null,
+      "十年期水平同 20 日變動分開睇，未設單一門檻。",
+      ten,
+    );
+    add(
+      "VD10　板塊共振",
+      flip
+        ? flip[0] + " 對 · " + (flip[1] ? "停開餘 " + flip[1] + " 日" : "無停開")
+        : null,
+      "36 對板塊扣除 SPY 後嘅 20 日相關，由五日前低於 −0.15 轉到高於 +0.15。首次達兩對，冷卻超過 20 日，之後 10 日屬 SCS 停開期。",
+    );
+    add(
+      "VD11　跌後打橫",
+      vd == null ? null : (vd ? "符合" : "未符合") + " · ER " + er.toFixed(2),
+      "SPY 距 63 日最高收市回落至少 5%，10 日淨對數變幅絕對值 ÷ 每日絕對對數變幅總和 ≤ 0.35。",
+    );
+    return { date, gap, price, ma, draw, er, vd, below, signals, p };
+  }
+  const spsHeader =
+    "entry,expiry,strategy,spx_state,short_strike,long_strike,credit_points,fee_usd,settlement";
+  function spsLedger(csv, today) {
+    const lines = csv.trim().split(/\r?\n/);
+    if (lines.shift() !== spsHeader || !lines.length)
+      throw Error("請用指定欄名，並加入已結算紀錄。");
+    const seen = new Set(),
+      book = { A: [], B: [] };
+    function validDate(d) {
+      return (
+        /^\d{4}-\d\d-\d\d$/.test(d) &&
+        Number.isFinite(Date.parse(d)) &&
+        new Date(d).toISOString().startsWith(d) &&
+        ![0, 6].includes(new Date(d).getUTCDay())
+      );
+    }
+    lines.forEach((line, i) => {
+      const a = line.split(",").map((x) => x.trim()),
+        [d, f, k, s] = a,
+        [hi, lo, cr, fee, settle] = a.slice(4).map(Number);
+      const w = s === "UP" ? 15 : k === "A" ? 5 : 10;
+      if (
+        a.length !== 9 ||
+        !["A", "B"].includes(k) ||
+        !["UP", "DOWN"].includes(s) ||
+        !validDate(d) ||
+        !validDate(f) ||
+        d <= "2026-12-13" ||
+        f <= d ||
+        f > today ||
+        Date.parse(f) - Date.parse(d) > 5 * 864e5 ||
+        seen.has(k + d) ||
+        !a.slice(4).every((x) => /^\d+(\.\d+)?$/.test(x) && finite(+x)) ||
+        Math.abs(hi - lo - w) > 1e-7 ||
+        lo <= 0 ||
+        settle <= 0 ||
+        cr <= 0 ||
+        cr >= w
+      )
+        throw Error("第 " + (i + 2) + " 行格式、日期、重複入場或翼距有誤。");
+      seen.add(k + d);
+      book[k].push({
+        d,
+        f,
+        pnl:
+          Math.round(
+            100 * ((cr - Math.min(w, Math.max(0, hi - settle))) * 100 - fee),
+          ) / 100,
+      });
+    });
+    for (const trades of Object.values(book)) {
+      trades.sort((a, b) => a.d.localeCompare(b.d));
+      if (trades.some((t, i) => i && trades[i - 1].f > t.d))
+        throw Error("上張未到期前已跨日再開，請核對 1 DTE。");
+    }
+    return book;
+  }
+  let spsBook = null,
+    spsVersion = 0;
+  function spsTable(host, headers, body) {
+    const wrap = el("div", null, "scroller"),
+      table = el("table"),
+      head = el("thead"),
+      tr = el("tr"),
+      tb = el("tbody");
+    headers.forEach((h) => tr.append(el("th", h)));
+    head.append(tr);
+    body.forEach((r) => {
+      const row = el("tr");
+      r.forEach((v) => row.append(el("td", v)));
+      tb.append(row);
+    });
+    table.append(head, tb);
+    wrap.append(table);
+    host.append(wrap);
+  }
+  function spsMoney(v) {
+    return finite(v)
+      ? v.toLocaleString("en-US", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      : "—";
+  }
+  function spsForward() {
+    const host = $("sps-log");
+    clear(host);
+    const report = ["A", "B"].map((k) => {
+      const g = spsBook?.[k];
+      if (!g?.length) return [k, "未有核實樣本", "—", "—", "—", "—"];
+      let sum = 0,
+        peak = 0,
+        dd = 0;
+      for (const t of g) {
+        sum += t.pnl;
+        peak = Math.max(peak, sum);
+        dd = Math.max(dd, peak - sum);
+      }
+      return [
+        k,
+        g.at(-1).f,
+        g.length,
+        spsMoney(sum),
+        spsMoney(dd),
+        pct(g.filter((t) => t.pnl > 0).length / g.length),
+      ];
+    });
+    spsTable(
+      host,
+      ["策略", "最近結算", "筆數", "淨損益 USD", "最大回撤", "勝率"],
+      report,
+    );
+  }
+  function spsBacktest() {
+    const host = $("sps-matrix");
+    clear(host);
+    const block = spsHistory[$("sps-window").value];
+    spsTable(
+      host,
+      [
+        "組合",
+        "上 / 下翼距",
+        "筆數",
+        "淨損益 USD",
+        "每筆平均",
+        "最大回撤",
+        "最差一筆",
+        "大跌覆蓋",
+      ],
+      block.map(([k, n, p, e, m, w, r, t], i) => [
+        k,
+        ["15 / 5", "15 / 10", "10 / 10", "5 / 5", "15 / 15"][i],
+        n,
+        spsMoney(p),
+        spsMoney(e),
+        spsMoney(m),
+        spsMoney(w),
+        r + " / " + t,
+      ]),
+    );
+  }
+  function spsBoot() {
+    for (const k of Object.keys(spsHistory))
+      $("sps-window").add(new Option(k, k));
+    $("sps-window").onchange = spsBacktest;
+    spsBacktest();
+    spsForward();
+    $("sps-csv").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        if (file.size > 500000) throw Error("檔案太大");
+        const day = new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "America/New_York",
+        }).format(new Date());
+        spsBook = spsLedger(await file.text(), day);
+        spsForward();
+        $("sps-msg").textContent = "已按本機檔計算，未經獨立核實。";
+      } catch (err) {
+        $("sps-msg").textContent = "未載入，保留原有結果。" + err.message;
+      }
+      e.target.value = "";
+    };
+    $("sps-template").onclick = () => {
+      const a = el("a");
+      a.download = "sps_forward.csv";
+      a.href = URL.createObjectURL(
+        new Blob([spsHeader + "\n"], { type: "text/csv" }),
+      );
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+  }
+  async function renderSps() {
+    const seq = ++spsVersion,
+      assets = rows.filter((a) =>
+        ["SPY", ...spsSectors, ...spsMomentum].includes(a.symbol),
+      );
+    $("sps-status").textContent = "核對收市資料中…";
+    await Promise.all(assets.map(ensureSeries));
+    if (seq !== spsVersion || active !== "sps") return;
+    const x = spsState(assets, context?.macro),
+      host = $("sps-signals");
+    clear(host);
+    $("sps-status").textContent = x.date
+      ? "SPY 收市 · " +
+        x.date +
+        (Date.now() - Date.parse(x.date) > 4 * 864e5 ? " · 舊資料" : "")
+      : "未取得完整收市資料";
+    $("sps-state").textContent =
+      x.gap == null
+        ? "資料不足"
+        : (x.gap > 0 ? "年線上方" : x.gap < 0 ? "年線下方" : "年線持平") +
+          " · " +
+          pct(x.gap);
+    $("sps-desc").textContent = x.ma
+      ? "SPY " +
+        spsMoney(x.price) +
+        "　／　SMA200 " +
+        spsMoney(x.ma) +
+        "　／　63 日回撤 " +
+        pct(x.draw)
+      : "需要 200 日完整調整收市價";
+    $("sps-vd").textContent =
+      x.vd == null ? "待核實" : x.vd ? "符合跌後打橫" : "未符合跌後打橫";
+    $("sps-breadth").textContent = x.below == null ? "—" : x.below + " / 9";
+    x.signals.forEach(([name, val, info, asof]) => {
+      const item = el("details"),
+        top = el("summary");
+      top.append(el("span", name), el("b", val), el("small", asof));
+      item.append(top, el("p", info));
+      host.append(item);
+    });
+    const svg = $("sps-chart");
+    clear(svg);
+    if (x.p) {
+      const lo = Math.min(...x.p),
+        hi = Math.max(...x.p),
+        y = (v) => 84 - ((v - lo) * 78) / (hi - lo || 1);
+      const path = sEl("polyline", {
+        points: x.p.map((v, i) => [i * 2, y(v)].join(",")).join(" "),
+        stroke: "currentColor",
+        fill: "none",
+        "stroke-width": 2,
+      });
+      svg.append(
+        sEl("line", {
+          x1: 0,
+          x2: 398,
+          y1: y(x.ma),
+          y2: y(x.ma),
+          stroke: "currentColor",
+          "stroke-dasharray": "5 5",
+          opacity: 0.5,
+        }),
+        path,
+      );
+    }
+  }
   function render() {
-    if (!data && active !== "watchlist") {
+    $("sps-view").hidden = active !== "sps";
+    $("quote-strip").hidden = active === "sps";
+    if (!data && active !== "watchlist" && active !== "sps") {
       $("market-view").hidden = true;
       return;
     }
@@ -1335,6 +2046,10 @@
     const weeklyOutlook = $("weekly-sector-outlook");
     if (weeklyOutlook) weeklyOutlook.hidden = active !== "watchlist";
     if (active === "watchlist") renderWeeklyOutlook();
+    if (active === "sps") {
+      renderSps().catch(() => { $("sps-status").textContent = "收市資料未能核實"; });
+      return;
+    }
     renderQuotes();
     if (active === "overview") {
       $("overview").hidden = false;
@@ -1431,6 +2146,7 @@
   // Exercise the exact browser calculation functions in Node without booting a DOM.
   if (typeof module === "object" && module.exports) {
     module.exports = {
+      spsState, spsLedger, spsHeader, spsHistory, spsFlip,
       paired,
       commonChart,
       trackerRows,
@@ -1444,6 +2160,7 @@
     };
     return;
   }
+  spsBoot();
   $("theme").addEventListener("click", () => {
     const theme =
       document.documentElement.dataset.theme === "dark" ? "light" : "dark";
