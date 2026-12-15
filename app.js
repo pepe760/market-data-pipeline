@@ -387,6 +387,12 @@
     );
     tr.append(sp);
     const dt = cell(a.price_asof ? hkTime(a.price_asof) : "未取得");
+    const pending = a.errors?.[0]?.close_check;
+    if (pending?.indicative_last > 0 && pending.quote_asof > (a.price_asof || "")) {
+      const note = document.createElement("small");
+      note.textContent = "最新報價 " + pending.indicative_last + " · " + hkTime(pending.quote_asof) + "（收市價待核）";
+      dt.appendChild(note);
+    }
     if (a.quality === "OFFICIAL_CLOSE")
       dt.title = "報價時點係交易時段收市時間";
     dt.append(
