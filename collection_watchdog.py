@@ -1,0 +1,141 @@
+"""Private receipt audit. Only aggregate diagnostics reach Actions logs."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import hashlib, json, os, re, subprocess, tempfile, urllib.request
+import pipeline
+
+REPO='pepe760/market-data-pipeline'
+UTC=timezone.utc
+def stamp(s):
+    return datetime.fromisoformat(s.replace('Z','+00:00'))
+
+def verified(p):
+    def load(name): return (p/name).read_bytes()
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    m=load('manifest.json')
+    q=load('quality.json')
+    if (digest(m)!=json.loads(load('COMMITTED.json'))['manifest_sha256']
+        or json.loads(m)['run_id']!=p.name or digest(q)!=json.loads(m)['files']['quality.json']):
+        raise ValueError('receipt mismatch')
+    return json.loads(q)
+
+def receipts(root,n):
+    base=root+'batches'
+    names=subprocess.check_output(['rclone','lsf',base,'--dirs-only','--retries','2'],stderr=subprocess.DEVNULL,timeout=60,text=True)
+    names=sorted([s[:-1] for s in names.splitlines() if re.fullmatch(r'\d{8}T\d{6}Z-[0-9a-f]{12}/',s)])[-n:]
+    out=[]
+    for name in reversed(names):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/name
+            pipeline.rclone('copy',base+'/'+name,p,'--max-depth','1','--include','/COMMITTED.json','--include','/manifest.json','--include','/quality.json')
+            if (p/'COMMITTED.json').exists():
+                out.append(verified(p))
+    return out
+
+def gh(*args):
+    return subprocess.check_output(['gh',*args],timeout=45,stderr=subprocess.DEVNULL,text=True)
+def decision(runs,since):
+    if any(r['status']!='completed' for r in runs):return 'RUNNING'
+    if sum(r['event']=='workflow_dispatch' and stamp(r['created_at'])>=since for r in runs)>=2:return 'LIMIT'
+    return 'REQUEST'
+def recover(job,since,inputs=None):
+    name=job+'.yml'
+    runs=json.loads(gh('api',f'repos/{REPO}/actions/workflows/{name}/runs?branch=main&per_page=50'))['workflow_runs']
+    state=decision(runs,since)
+    if state=='REQUEST' and os.environ.get('AUTO_RECOVER')=='true':
+        args=['workflow','run',name,'--repo',REPO,'--ref','main']
+        for k,v in (inputs or {}).items():args.extend(['-f',k+'='+v])
+        gh(*args)
+        state='DISPATCHED_PENDING'
+    print('::warning::'+job+' '+state,flush=True)
+    return state=='LIMIT'
+
+def options_ok(q,hour):
+    return (q.get('lane')=='crypto_options' and q.get('status')=='COMPLETE'
+        and hour<=stamp(q['created_at'])<hour+timedelta(hours=1)
+        and len(q['underlying_assets'])>=7 and q['contracts']>=300)
+def spot_ok(q,day):
+    return (q.get('date')==day and q['status']=='COMPLETE'
+            and q['qualified_symbols']+q['already_complete']>=300)
+def stock_ok(q,session):
+    return (q.get('grid_last_session','')>=session and q['attempted']+q['already_complete']>=q['configured_symbols']
+            and q['capture']['unattempted']==0 and (q['bars']>0 or q['already_complete']==q['configured_symbols']))
+def main():
+    now=datetime.now(UTC)
+    hour=now.replace(minute=0,second=0,microsecond=0)
+    day=hour.replace(hour=0)
+    yesterday=str((day-timedelta(days=1)).date())
+    root=pipeline.remote(local=True)
+    failures=[]
+    def check(label,fn):
+        try:
+            if fn(): failures.append(label)
+        except Exception as exc:
+            print('::error::'+label+' verification unavailable '+type(exc).__name__,flush=True)
+            failures.append(label)
+    def options():
+        data=receipts(root+'broad/crypto_options/',2)
+        for q in data:
+            if options_ok(q,hour):
+                print('crypto options verified',q['created_at'],q['contracts'],'vendor Greeks',q['greek_rows'],'model',q.get('model_greek_rows',0))
+                return
+        if now.minute>=4:return recover('broad_crypto_options',hour)
+        print('crypto options grace period')
+    check('crypto_options',options)
+    session=pipeline.closed_sessions(now)[-1]
+    import exchange_calendars as xc
+    close=xc.get_calendar('XNYS').session_close(session).to_pydatetime()
+    print('Target US session',session,'UTC crypto day',yesterday,flush=True)
+    def website():
+        with urllib.request.urlopen('https://pepe760.github.io/market-data-pipeline/data/latest.json',timeout=30) as r:
+            x=json.load(r)
+        gaps={g['market']:g['stale'] for g in x['coverage']['groups'] if g['stale']}
+        print('Pages',x['generated_at'],'stale',gaps)
+        if gaps:print('::warning::Public quote coverage partial')
+        if stamp(x['generated_at'])<now-timedelta(minutes=90) or (gaps and now-stamp(x['generated_at'])>timedelta(minutes=35)):
+            return recover('public_terminal',now-timedelta(hours=3))
+    check('Pages',website)
+    def daily():
+        data=receipts(root,6)
+        prices=next((q for q in data if q.get('expected_sessions')),None)
+        opts=next((q for q in data if q.get('kind')=='options'),None)
+        failed=False
+        if not prices or prices['expected_sessions'][-1]<session or prices['status']!='COMPLETE':
+            failed=recover('daily',close)
+        else:
+            print('Daily',prices['expected_sessions'][-1],prices['expected_price_tickers'])
+            if any(prices.get(k) for k in ('pending_official_closes','overdue_official_closes','vendor_price_defects')):
+                print('::warning::Close gaps remain')
+                if now-close>timedelta(hours=6): failed=recover('daily',close)
+        if not opts or opts['collection_date']<session or opts['status']!='COMPLETE' or not opts['option_rows']:
+            # No backdating, no weekend retry of expired chains.
+            if now-close<timedelta(hours=7):failed=recover('options',close) or failed
+            else:print('::warning::Historical option snapshot unavailable')
+        else:print('Option snapshot',opts['collection_date'],opts['option_rows'])
+        return failed
+    def spot():
+        data=receipts(root+'broad/crypto1h/',4)
+        if not any(spot_ok(q,yesterday) for q in data):
+            return recover('broad_crypto_hourly',day)
+        print('300+ hourly spot symbols verified',yesterday)
+    def core():
+        data=receipts(root+'intraday15m/',1)
+        if not data or data[0].get('bar_lane_status')!='COMPLETE' or data[0].get('grid_last_session','')<session or data[0].get('crypto_last_day','')<yesterday:
+            return recover('intraday15m',max(day,close))
+        print('Core bar grid verified. SPY/XSP 15m chains separate, not certified.')
+    def stocks():
+        def inspect(i):
+            a=receipts(root+f'broad/stocks15m/part{i:02d}/',1)
+            return a[0] if a else {}
+        with ThreadPoolExecutor(4) as pool: rows=list(pool.map(inspect,range(24)))
+        missing=[i for i,q in enumerate(rows) if not stock_ok(q,session)]
+        print('Stock shards current',24-len(missing),'of 24')
+        if any(q.get('status')!='COMPLETE' for q in rows): print('::warning::Stock windows partial. Missing slots are not filled synthetically.')
+        if missing:return recover('broad_stocks',close,{'shards':json.dumps(missing)})
+    check('daily',daily)
+    check('core',core)
+    if now.hour>=6:check('crypto1h',spot)
+    if now.hour in (3,9,16,23) or os.getenv('DEEP')=='true':check('stocks',stocks)
+    if failures:raise SystemExit('Review required: '+','.join(failures))
+if __name__=='__main__':main()

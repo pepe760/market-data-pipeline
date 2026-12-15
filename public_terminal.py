@@ -536,6 +536,7 @@ def collect(previous, output_dir, *, max_requests=180, workers=6, force=False,
                 close_check = {
                     "expected_session": latest_close.get(market),
                     "quote_asof": result.get("price_asof"),
+                    "indicative_last": result.get("price"),
                     "analytics_asof": result.get("analytics_asof"),
                     "analytics_partial": result.get("analytics_partial"),
                     "completion_basis": result.get("analytics_completion_basis"),

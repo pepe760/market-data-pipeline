@@ -1,0 +1,40 @@
+name: Collection quality watchdog
+on:
+  workflow_dispatch:
+    inputs:
+      deep:
+        type: boolean
+        default: false
+  schedule:
+    - cron: '16,53 * * * *'
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: collection-quality-watchdog
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'pepe760/market-data-pipeline' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install 'exchange-calendars>=4.2,<5'
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y -qq rclone
+      - run: python -u collection_watchdog.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO_RECOVER: 'true'
+          DEEP: ${{ inputs.deep }}
+          DRIVE_TOKEN: ${{ secrets.DRIVE_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          DRIVE_CLIENT_ID: ${{ secrets.DRIVE_CLIENT_ID }}
+          DRIVE_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}

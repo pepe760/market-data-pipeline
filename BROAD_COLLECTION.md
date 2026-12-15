@@ -136,3 +136,11 @@ Official sources:
 - https://docs.deribit.com/articles/options-data-collection-best-practices
 - https://docs.deribit.com/api-reference/market-data/public-get_book_summary_by_currency
 - https://bybit-exchange.github.io/docs/v5/market/option-base-coins
+
+## Collection watchdog
+
+Scheduled at :16 and :53 UTC, also available via workflow_dispatch. The main-only job checks the committed manifest and quality SHA-256 in private Drive. It does not re-download raw payloads or certify quote correctness. It checks completed XNYS dates with the publication buffer, core 15m grids, previous UTC day spot coverage from 06 UTC, current UTC hour Deribit snapshots and Pages. All 24 stock shards are checked at UTC hours 03, 09, 16, 23 or with deep=true. Sparse stock windows remain PARTIAL even after successful source capture. First post-upgrade grid receipts add the last eligible session explicitly.
+
+Recovery only dispatches the existing workflows on main. Active runs suppress dispatch. After two manual starts per window the check fails and requires review. See Actions warnings for incomplete source data. Disable the watchdog workflow to stop its retries. Historical option snapshots are never synthesized. The separate Alpaca 15m lanes require credentials and an authorized storage switch.
+
+Deribit summary greeks remain null. model_greeks is a separate Black-76 approximation using the reported underlying as forward, mark IV percent, ACT/365 from observation, discount factor one. Per unit of underlying, delta and gamma refer to forward changes, theta is per calendar day and vega per one IV percentage point in strike currency. These are not inverse-coin P&L, exchange Greeks, or executable quotes.

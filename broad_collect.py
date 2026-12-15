@@ -129,6 +129,7 @@ def collect(config,root,lane,date=None,shard=0,shards=24,qualify=False,max_reque
             lifecycle.lifecycle_policy({'kind':'crypto','market':'spot','symbol':s,'date':date,'interval':'1h'})['status']=='FULL_DAY_EXPECTED') for s in symbols) if lane=='crypto1h' else None
         q['http_retry_events']=getattr(http,'retry_events',[])
         if lane=='stocks15m':
+            q['grid_last_session']=str(dt.datetime.fromtimestamp(max(grid),dt.timezone.utc).date())
             q['capture']=stock_capture.summarize_stock_capture(checks,len(symbols),len(symbols)-len(checks)-already,already)
             if not rows and not already:
                 q['capture']['capture_status']='CAPTURE_FAILED'
@@ -144,6 +145,21 @@ def collect(config,root,lane,date=None,shard=0,shards=24,qualify=False,max_reque
         core.import_batch(out,root/'catalog.sqlite')
         print(json.dumps({k:q[k] for k in ('status','lane','qualified_symbols','already_complete','attempted','bars','requests')}),flush=True)
         return out,q
+
+def forward_greeks(row):
+    """Black-76, discount 1, per unit in strike currency, NOT exchange Greeks."""
+    f,k,iv=(row.get(key) for key in ('underlying_price','strike','mark_iv_vendor_percent'))
+    if not all(finite(x) and x>0 for x in (f,k,iv)) or row['option_type'] not in ('call','put'):
+        return None
+    if 'SUMMARY_CLOCK_INVALID' in row['flags']:return None
+    t=(row['expiry_timestamp_ms']/1000-dt.datetime.fromisoformat(row['observed_at']).timestamp())/(365*86400)
+    if t<=0 or iv>1000 or iv<0.001:return None
+    sigma=iv/100
+    d=(math.log(f/k)+sigma*sigma*t/2)/(sigma*math.sqrt(t))
+    density=math.exp(-d*d/2)/math.sqrt(2*math.pi)
+    return dict(model='BLACK76_DF1_FORWARD_PER_UNIT',delta_forward=0.5*math.erfc(-d/math.sqrt(2))-(row['option_type']=='put'),
+                gamma_forward=density/(f*sigma*math.sqrt(t)),vega_per_iv_point=f*density*math.sqrt(t)/100,
+                theta_per_day=-f*density*sigma/(730*math.sqrt(t)))
 
 def option_rows(metadata,summaries,observed):
     instruments={r['instrument_name']:r for r in metadata if r.get('kind')=='option' and r.get('is_active')}
@@ -174,6 +190,7 @@ def option_rows(metadata,summaries,observed):
           'volume_24h':item.get('volume'),'open_interest':item.get('open_interest'),
           'greeks':None,'bid_ask_size':None,'flags':flags,'executable_quote':False,
           'pit_status':'OBSERVED_FORWARD_NOT_HISTORICAL_PIT_CERTIFIED'})
+    for row in rows:row['model_greeks']=forward_greeks(row)
     return rows,unknown
 
 def collect_options(root):
@@ -238,12 +255,12 @@ def collect_options(root):
           'settlement_currencies':sorted(counts),'summary_counts':counts,'unknown_metadata':unknown,
           'metadata_policy':'FRESH_EACH_SNAPSHOT_REFRESH_ON_UNKNOWN_ONCE_NO_CACHE_FALLBACK',
           'metadata_refreshed':refreshed,'initial_unknown_metadata_count':initial_unknown,
-          'bbo_flagged':sum(bool(r['flags']) for r in rows),'greek_rows':0,
+          'bbo_flagged':sum(bool(r['flags']) for r in rows),'greek_rows':0,'model_greek_rows':sum(r['model_greeks'] is not None for r in rows),
           'qualification':'CURRENT_SUMMARY_NOT_HOURLY_HISTORY_NOT_EXECUTABLE_QUOTES; MARK_IV_NOT_GREEKS; 300 contracts is not300 coins',
           'independent_crosscheck':'PENDING','requests':http.used_calls}
         core.save(out/'quality.json',q);core.seal(out);core.verify(out);core.import_batch(out,root/'catalog.sqlite')
         # No instrument IDs, ranking rows or error payloads in public logs.
-        print(json.dumps({k:q[k] for k in ('status','lane','contracts','underlying_assets','greek_rows','requests')}),flush=True);return out,q
+        print(json.dumps({k:q[k] for k in ('status','lane','contracts','underlying_assets','greek_rows','model_greek_rows','requests')}),flush=True);return out,q
 
 def transfer(root,prefix,mode):
     import pipeline as p

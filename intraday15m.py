@@ -411,6 +411,8 @@ def collect(config, root, http=None, asof=None):
                 quality = {'status':'SOURCE_FAILED','reason':str(exc) if isinstance(exc,SourceError) else type(exc).__name__}
             save(folder/'quality.json', quality); checks.append({'id':task['id'],**quality})
         quality = {'schema_version':1, 'created_at':now().isoformat(), 'jobs_planned':len(jobs),
+                   'grid_last_session':max((str(dt.datetime.fromtimestamp(max(t['grid']),UTC).date()) for t in jobs if t['kind']=='stocks'),default=''),
+                   'crypto_last_day':max((t['date'] for t in jobs if t['kind']=='crypto'),default=''),
                    'jobs_already_complete':len(jobs)-len(pending), 'jobs_attempted':len(checks),
                    'jobs_new_complete':len(completed), 'jobs_remaining':len(pending)-len(completed),
                    'checks':checks, 'requests':http.used_calls, 'download_bytes':http.used_bytes,
