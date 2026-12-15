@@ -38,3 +38,17 @@ class GuardTests(unittest.TestCase):
         self.assertAlmostEqual(c['delta_forward'],0.539827837)
         self.assertAlmostEqual(c['delta_forward']-forward_greeks(dict(r,option_type='put'))['delta_forward'],1)
         self.assertIsNone(forward_greeks(dict(r,mark_iv_vendor_percent=None)))
+    def test_reconstructed_range(self):
+        daily={'High':102,'Low':98,'Open':103,'Close':100,'Adj Close':99,'Volume':202}
+        quote=dict(open=[103,101,100],high=[104,102,100],low=[98,97,100],close=[101,100,100],volume=[90,110,0])
+        result=dict(meta=dict(symbol='X',dataGranularity='15m'),timestamp=[0,900,1800],indicators={'quote':[quote]})
+        def run():
+            return w.pipeline.reconstruct_range('X','X','2026-12-15',daily,{'chart':{'result':[result]}},0,1800,self.hour.isoformat())
+        out=run()
+        self.assertEqual(out['values'],dict(daily,High=104,Low=97))
+        self.assertEqual(out['original_daily_range'],[98,102])
+        quote['open'][0]=102
+        with self.assertRaises(ValueError):run()
+        quote['open'][0]=103
+        result['timestamp'][1]=800
+        with self.assertRaises(ValueError):run()

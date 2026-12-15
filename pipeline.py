@@ -197,6 +197,43 @@ def price_row(ticker, date, row, observed):
                 values=vals, actions=actions)
 
 
+def reconstruct_range(ticker,symbol,session,daily,payload,start,end,observed):
+    """Use a complete RTH 15m grid only. Never alter close, actions or daily volume."""
+    result,=payload['chart']['result']
+    if result['meta']['symbol']!=symbol or result['meta']['dataGranularity']!='15m':
+        raise ValueError('instrument')
+    times=result['timestamp']
+    grid=list(range(start,end,900))
+    if times not in (grid,grid+[end]) or not grid:raise ValueError('grid')
+    bars=result['indicators']['quote'][0]
+    if any(len(bars[k])!=len(times) for k in ('open','high','low','close','volume')):raise ValueError('length')
+    for i in range(len(times)):
+        o,h,l,c,v=(bars[k][i] for k in ('open','high','low','close','volume'))
+        if not all(type(x) in (float,int) and math.isfinite(x) for x in (o,h,l,c,v)) or not (0<l<=min(o,c)<=max(o,c)<=h and v>=0):
+            raise ValueError('bar')
+    if daily.get('Stock Splits',0) or daily['Volume']<=0:raise ValueError('action or volume')
+    if abs(bars['open'][0]-daily['Open'])>0.0001:raise ValueError('open mismatch')
+    if times[-1]==end and (bars['volume'][-1]!=0 or abs(bars['close'][-1]-daily['Close'])>0.0001):
+        raise ValueError('closing marker')
+    h=max(bars['high'][:len(grid)]);l=min(bars['low'][:len(grid)])
+    fixed=price_row(ticker,session,dict(daily,High=h,Low=l),observed)
+    fixed.update(provider_symbol=symbol,range_source='YAHOO_15M_RTH_DERIVED_NOT_OFFICIAL',
+                 range_bar_count=len(grid),original_daily_range=[float(daily['Low']),float(daily['High'])],
+                 range_payload_sha256=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest())
+    return fixed
+
+
+def recover_invalid_range(ticker,symbol,session,frame):
+    import exchange_calendars as xc
+    cal=xc.get_calendar('XNYS')
+    start,end=[int(f(session).timestamp()) for f in (cal.session_open,cal.session_close)]
+    row,=[r for idx,r in frame.iterrows() if str(idx.date())==session]
+    url='https://query1.finance.yahoo.com/v8/finance/chart/'+urllib.parse.quote(symbol,safe='')+f'?interval=15m&period1={start}&period2={end}'
+    with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=12) as response:
+        payload=json.load(response)
+    return reconstruct_range(ticker,symbol,session,row,payload,start,end,now().isoformat())
+
+
 def rejection_reasons(details):
     reasons = {}
     for item in details:
@@ -392,6 +429,16 @@ def collect(config, dest, archived=None):
                             rejected += 1
                     seen |= seen2
             recovered=[]
+            derived=[]
+            for day in sorted(set(expected)-seen):
+                if first_reasons.get(day)==second_reasons.get(day)=='Invalid OHLCV':
+                    try:
+                        fixed=recover_invalid_range(ticker,symbol,day,refetch)
+                    except Exception:
+                        continue  # retain the failed daily observation in rejected_details
+                    prices.append(fixed)
+                    seen.add(day)
+                    derived.append(day)
             gaps = sorted(set(expected) - seen)
             recovery_details = None
             if gaps and hasattr(archived, 'recover'):
@@ -420,7 +467,7 @@ def collect(config, dest, archived=None):
             check = dict(ticker=ticker, kind='prices', missing_sessions=missing,
                          rejected_rows=rejected, rejected_details=rejected_details,
                          provider_symbol=symbol,
-                         recovered_sessions=recovered,
+                         recovered_sessions=recovered, derived_range_sessions=derived,
                          archive_basis_matched=basis_matches,
                          status=price_check_status(missing, bool(seen), confirmed, pending, overdue))
             if ticker in RETIRED_AFTER:
@@ -481,6 +528,7 @@ def collect(config, dest, archived=None):
     write_json(dest / 'quality.json', dict(status=status, checks=checks,
         universe_as_of=config['as_of'], expected_sessions=sessions,
         expected_price_tickers=len(config['prices']), event_tickers=len(config['events']),
+        derived_ranges=[dict(ticker=p['ticker'],session=p['session'],source=p['range_source']) for p in prices if p.get('range_source')],
         vendor_price_defects=vendor_price_defects(checks),
         pending_official_closes=official_close_gaps(checks, 'CLOSE_UNFINALIZED'),
         overdue_official_closes=official_close_gaps(checks, 'CLOSE_OVERDUE'),
