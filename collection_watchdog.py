@@ -18,7 +18,15 @@ def verified(p):
     if (digest(m)!=json.loads(load('COMMITTED.json'))['manifest_sha256']
         or json.loads(m)['run_id']!=p.name or digest(q)!=json.loads(m)['files']['quality.json']):
         raise ValueError('receipt mismatch')
-    return json.loads(q)
+    data=json.loads(q)
+    if data.get('lane')=='stocks15m' and not data.get('grid_last_session'):
+        # Old collectors predate the explicit grid field. A sealed observed bar
+        # proves a session was reached but never certifies every ticker or slot.
+        raw=load('crosscheck_sample.json')
+        if digest(raw)!=json.loads(m)['files']['crosscheck_sample.json']:
+            raise ValueError('sample mismatch')
+        data['last_sample_session']=max((r['bar_start'][:10] for r in json.loads(raw)['rows']),default='')
+    return data
 
 def receipts(root,n):
     base=root+'batches'
@@ -28,7 +36,8 @@ def receipts(root,n):
     for name in reversed(names):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/name
-            pipeline.rclone('copy',base+'/'+name,p,'--max-depth','1','--include','/COMMITTED.json','--include','/manifest.json','--include','/quality.json')
+            extra=['--include','/crosscheck_sample.json'] if 'stocks15m/' in root else []
+            pipeline.rclone('copy',base+'/'+name,p,'--max-depth','1','--include','/COMMITTED.json','--include','/manifest.json','--include','/quality.json',*extra)
             if (p/'COMMITTED.json').exists():
                 out.append(verified(p))
     return out
@@ -65,7 +74,7 @@ def spot_ok(q,day):
     return (q.get('date')==day and q['status']=='COMPLETE'
             and q['qualified_symbols']+q['already_complete']>=300)
 def stock_ok(q,session):
-    return (q.get('grid_last_session','')>=session and q['attempted']+q['already_complete']>=q['configured_symbols']
+    return (q.get('grid_last_session',q.get('last_sample_session',''))>=session and q['attempted']+q['already_complete']>=q['configured_symbols']
             and q['capture'].get('capture_status') in ('CAPTURED_WITH_DATA_GAPS','CAPTURED_COMPLETE')
             and q['capture']['unattempted']==0 and (q['bars']>0 or q['already_complete']==q['configured_symbols']))
 def main():
@@ -152,7 +161,7 @@ def main():
             return a[0] if a else {}
         with ThreadPoolExecutor(4) as pool: rows=list(pool.map(inspect,range(24)))
         missing=[i for i,q in enumerate(rows) if not stock_ok(q,session)]
-        print('Stock shards current',24-len(missing),'of 24')
+        print('Stock shards reaching target session',24-len(missing),'of 24')
         if any(q.get('status')!='COMPLETE' for q in rows): print('::warning::Stock windows partial. Missing slots are not filled synthetically.')
         if rows:print('Latest shard receipts, missing slots',sum(q.get('capture',{}).get('missing_slots',0) for q in rows))
         if missing:return recover('broad_stocks',close,{'shards':json.dumps(missing)})
