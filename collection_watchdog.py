@@ -43,6 +43,12 @@ def recover(job,since,inputs=None):
     name=job+'.yml'
     runs=json.loads(gh('api',f'repos/{REPO}/actions/workflows/{name}/runs?branch=main&per_page=50'))['workflow_runs']
     state=decision(runs,since)
+    enable={'daily':'PIPELINE_ENABLED','options':'OPTIONS_ENABLED','intraday15m':'INTRADAY15M_ENABLED',
+            'broad_stocks':'BROAD_COLLECTION_ENABLED','broad_crypto_hourly':'BROAD_COLLECTION_ENABLED',
+            'broad_crypto_options':'BROAD_CRYPTO_OPTIONS_ENABLED'}.get(job)
+    if enable and os.getenv(enable,'true')!='true':
+        print('::warning::'+job+' disabled; recovery suppressed')
+        return False
     if state=='REQUEST' and os.environ.get('AUTO_RECOVER')=='true':
         args=['workflow','run',name,'--repo',REPO,'--ref','main']
         for k,v in (inputs or {}).items():args.extend(['-f',k+'='+v])
@@ -60,6 +66,7 @@ def spot_ok(q,day):
             and q['qualified_symbols']+q['already_complete']>=300)
 def stock_ok(q,session):
     return (q.get('grid_last_session','')>=session and q['attempted']+q['already_complete']>=q['configured_symbols']
+            and q['capture'].get('capture_status') in ('CAPTURED_WITH_DATA_GAPS','CAPTURED_COMPLETE')
             and q['capture']['unattempted']==0 and (q['bars']>0 or q['already_complete']==q['configured_symbols']))
 def main():
     now=datetime.now(UTC)
@@ -93,6 +100,7 @@ def main():
         gaps={g['market']:g['stale'] for g in x['coverage']['groups'] if g['stale']}
         print('Pages',x['generated_at'],'stale',gaps)
         if gaps:print('::warning::Public quote coverage partial')
+        if not x['coverage']['groups'] or not x['markets']:raise ValueError('empty terminal')
         if stamp(x['generated_at'])<now-timedelta(minutes=90) or (gaps and now-stamp(x['generated_at'])>timedelta(minutes=35)):
             return recover('public_terminal',now-timedelta(hours=3))
     check('Pages',website)
@@ -101,6 +109,8 @@ def main():
         prices=next((q for q in data if q.get('expected_sessions')),None)
         opts=next((q for q in data if q.get('kind')=='options'),None)
         failed=False
+        if prices and prices.get('derived_ranges'):
+            print('::warning::Daily high/low derived from 15m bars:',len(prices['derived_ranges']))
         if not prices or prices['expected_sessions'][-1]<session or prices['status']!='COMPLETE':
             failed=recover('daily',close)
         else:
@@ -115,10 +125,22 @@ def main():
         else:print('Option snapshot',opts['collection_date'],opts['option_rows'])
         return failed
     def spot():
-        data=receipts(root+'broad/crypto1h/',4)
+        deep=now.hour==9 or os.getenv('DEEP')=='true'
+        data=receipts(root+'broad/crypto1h/',20 if deep else 4)
         if not any(spot_ok(q,yesterday) for q in data):
             return recover('broad_crypto_hourly',day)
         print('300+ hourly spot symbols verified',yesterday)
+        if deep:
+            # Only recover demonstrated gaps within the span of the inspected receipts.
+            earliest=min(q['date'] for q in data if q.get('date'))
+            for offset in range(2,8):
+                target=str((day-timedelta(days=offset)).date())
+                if target<earliest:
+                    print('::warning::Spot history outside bounded receipt sample')
+                    break
+                if not any(spot_ok(q,target) for q in data):
+                    print('::warning::Missing spot day',target)
+                    return recover('broad_crypto_hourly',day,{'date':target})
     def core():
         data=receipts(root+'intraday15m/',1)
         if not data or data[0].get('bar_lane_status')!='COMPLETE' or data[0].get('grid_last_session','')<session or data[0].get('crypto_last_day','')<yesterday:
@@ -132,6 +154,7 @@ def main():
         missing=[i for i,q in enumerate(rows) if not stock_ok(q,session)]
         print('Stock shards current',24-len(missing),'of 24')
         if any(q.get('status')!='COMPLETE' for q in rows): print('::warning::Stock windows partial. Missing slots are not filled synthetically.')
+        if rows:print('Latest shard receipts, missing slots',sum(q.get('capture',{}).get('missing_slots',0) for q in rows))
         if missing:return recover('broad_stocks',close,{'shards':json.dumps(missing)})
     check('daily',daily)
     check('core',core)

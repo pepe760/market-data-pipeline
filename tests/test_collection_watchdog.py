@@ -29,8 +29,9 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(w.spot_ok(q,q['date']))
         self.assertTrue(w.spot_ok(dict(q,already_complete=1),q['date']))
         self.assertFalse(w.stock_ok({},q['date']))
-        s=dict(grid_last_session=q['date'],attempted=230,configured_symbols=230,capture={'unattempted':0},bars=400,already_complete=0)
+        s=dict(grid_last_session=q['date'],attempted=230,configured_symbols=230,capture={'unattempted':0,'capture_status':'CAPTURED_WITH_DATA_GAPS'},bars=400,already_complete=0)
         self.assertTrue(w.stock_ok(s,q['date']))
+        self.assertFalse(w.stock_ok(dict(s,capture={'unattempted':0,'capture_status':'CAPTURE_FAILED'}),q['date']))
         self.assertFalse(w.stock_ok(s,'2026-12-15'))
     def test_model_separate(self):
         r=dict(underlying_price=100,strike=100,mark_iv_vendor_percent=20,option_type='call',observed_at=self.hour.isoformat(),expiry_timestamp_ms=(self.hour.timestamp()+365*86400)*1000,flags=[])
