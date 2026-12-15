@@ -429,16 +429,6 @@ def collect(config, dest, archived=None):
                             rejected += 1
                     seen |= seen2
             recovered=[]
-            derived=[]
-            for day in sorted(set(expected)-seen):
-                if first_reasons.get(day)==second_reasons.get(day)=='Invalid OHLCV':
-                    try:
-                        fixed=recover_invalid_range(ticker,symbol,day,refetch)
-                    except Exception:
-                        continue  # retain the failed daily observation in rejected_details
-                    prices.append(fixed)
-                    seen.add(day)
-                    derived.append(day)
             gaps = sorted(set(expected) - seen)
             recovery_details = None
             if gaps and hasattr(archived, 'recover'):
@@ -451,6 +441,17 @@ def collect(config, dest, archived=None):
                 if saved and basis_matches:
                     prices.append(dict(saved, recovery='VERIFIED_PRIOR_BATCH'))
                     seen.add(day); recovered.append(day)
+            derived=[]; range_errors=[]
+            for day in sorted(set(expected)-seen):
+                if first_reasons.get(day)==second_reasons.get(day)=='Invalid OHLCV':
+                    try:
+                        fixed=recover_invalid_range(ticker,symbol,day,refetch)
+                    except Exception as exc:
+                        range_errors.append(dict(session=day,error=type(exc).__name__,http=getattr(exc,'code',None)))
+                        continue  # retain the failed daily observation in rejected_details
+                    prices.append(fixed)
+                    seen.add(day)
+                    derived.append(day)
             missing = sorted(set(expected) - seen)
             # Confirmed only when both reads agree. Do not store or forward-fill either gap.
             confirmed = confirmed_nonfinite(missing, first_reasons, second_reasons)
@@ -472,6 +473,7 @@ def collect(config, dest, archived=None):
                          status=price_check_status(missing, bool(seen), confirmed, pending, overdue))
             if ticker in RETIRED_AFTER:
                 check['retired_after'] = RETIRED_AFTER[ticker]
+            if range_errors:check['range_recovery_errors']=range_errors
             if recovery_details is not None:
                 check['archive_recovery'] = recovery_details
             if refetched_missing:
