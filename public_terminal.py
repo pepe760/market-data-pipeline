@@ -261,7 +261,10 @@ def yahoo_row(instrument, now):
     try:
         result, = payload["chart"]["result"]
         meta = result["meta"]
-        if meta.get("symbol") != alias:
+        usd_pair = (instrument["market"] == "FX" and re.fullmatch(r"[A-Z]{3}=X", symbol)
+                    and meta.get("symbol") == "USD"+symbol and meta.get("currency") == symbol[:3]
+                    and meta.get("instrumentType") == "CURRENCY")
+        if meta.get("symbol") != alias and not usd_pair:
             raise SourceError("CHART_SYMBOL_MISMATCH")
         bars = result["indicators"]["quote"][0]
         adjusted = result["indicators"].get("adjclose", [{}])[0].get("adjclose", [])
@@ -325,6 +328,37 @@ def yahoo_row(instrument, now):
         if isinstance(exc, SourceError):
             raise
         raise SourceError("INVALID_CHART_SCHEMA") from None
+
+
+def dated_close(row, session):
+    """Dated Close/Last only. Never fabricate a trade, volume or adjusted bar."""
+    import exchange_calendars as xc
+    symbol = row["symbol"]
+    if row["market"] != "US" or not re.fullmatch(r"[A-Z]{1,5}", symbol):
+        raise SourceError("BAD_US_SYMBOL")
+    url = (f"https://api.nasdaq.com/api/quote/{symbol}/historical"
+           f"?assetclass=stocks&fromdate={(datetime.fromisoformat(session)-timedelta(days=1)).date()}&todate={session}")
+    data = fetch(url)
+    try:
+        if data["status"]["rCode"] != 200 or data["data"]["symbol"] != symbol:
+            raise ValueError()
+        day = datetime.fromisoformat(session).strftime("%m/%d/%Y")
+        point, = [x for x in data["data"]["tradesTable"]["rows"] if x["date"] == day]
+        lo, price, hi = [number(point[k].removeprefix("$").replace(",", ""))
+                         for k in ("low", "close", "high")]
+        if not 0 < lo <= price <= hi:
+            raise ValueError()
+        volume = number(str(point.get("volume")).replace(",", ""))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise SourceError("NASDAQ_HISTORY_UNAVAILABLE") from None
+    close = xc.get_calendar("XNYS").session_close(session).to_pydatetime()
+    now = utc_now()
+    if now < close + timedelta(minutes=90):
+        raise SourceError("SESSION_PENDING")
+    return dict(row, price=price, price_asof=iso(close), received_at=iso(now),
+                last_attempt=iso(now), quality="HISTORICAL_CLOSE" if volume and volume>0 else "CLOSE_VOLUME_UNKNOWN",
+                errors=[], source_url=url, dated_close=dict(date=session,price=price,volume=volume,
+                source_url=url,observed_at=iso(now)))
 
 
 def nasdaq_official_close(row, session):
@@ -432,6 +466,9 @@ def missing_cash_close(row, latest_closed_session):
         close = xc.get_calendar(calendar).session_close(latest_closed_session).to_pydatetime()
         if quote_clock < close:
             return True
+    dated = row.get("dated_close") or {}
+    if dated.get("date") == latest_closed_session and (number(dated.get("price")) or 0) > 0:
+        return False
     official = row.get("official_close") or {}
     if official.get("date") == latest_closed_session and (number(official.get("price")) or 0) > 0:
         return False
@@ -509,7 +546,7 @@ def collect(previous, output_dir, *, max_requests=180, workers=6, force=False,
         due=force or not prior or active_market(instrument["market"],now) or symbol in catch_up
         if due:
             candidates.append(instrument)
-    candidates.sort(key=lambda i:(priority.get(i["symbol"],9),
+    candidates.sort(key=lambda i:(priority.get(i["symbol"],7 if i["market"]=="FX" else 9),
                                  i["symbol"] not in catch_up,
                                  not (i["symbol"] in catch_up and i["symbol"] in core_us),
                                  old.get(i["symbol"],{}).get("last_attempt",""),i["symbol"]))
@@ -524,6 +561,11 @@ def collect(previous, output_dir, *, max_requests=180, workers=6, force=False,
         close_check = None
         try:
             previous_row = rows[symbol]
+            if (symbol in catch_up and instrument["market"]=="US" and latest_us_close
+                    and any(e.get("error")=="NASDAQ_NOCP_UNAVAILABLE" or
+                            (symbol not in NASDAQ_NOCP_SYMBOLS and e.get("error")=="US_CLOSE_NOT_AVAILABLE")
+                            for e in previous_row.get("errors", []))):
+                return symbol, dated_close(previous_row, latest_us_close), None, None
             if (symbol in NASDAQ_NOCP_SYMBOLS and symbol in catch_up
                     and any(error.get("error") == "US_CLOSE_NOT_AVAILABLE" for error in previous_row.get("errors", []))):
                 return symbol, nasdaq_official_close(previous_row, latest_us_close), None, None
@@ -544,6 +586,8 @@ def collect(previous, output_dir, *, max_requests=180, workers=6, force=False,
                     "quote_reaches_close": result.get("analytics_quote_reaches_close"),
                 }
                 raise SourceError("HK_CLOSE_NOT_AVAILABLE" if market == "HK" else "US_CLOSE_NOT_AVAILABLE")
+            if previous_row.get("dated_close"):
+                result["dated_close"]=previous_row["dated_close"]
             if previous_row.get("official_close"):
                 if result["price_asof"] <= previous_row["price_asof"]:
                     return symbol, dict(previous_row, last_attempt=result["last_attempt"]), None, None
