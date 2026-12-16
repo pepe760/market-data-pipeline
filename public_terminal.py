@@ -557,13 +557,19 @@ def collect(previous, output_dir, *, max_requests=180, workers=6, force=False,
         due=force or not prior or active_market(instrument["market"],now) or symbol in catch_up
         if due:
             candidates.append(instrument)
+    # Crypto spot already refreshes in bulk. Keep rotating its histories
+    # without starving live cash quotes or the completed-session sweep.
     candidates.sort(key=lambda i:(priority.get(i["symbol"],7 if i["market"]=="FX" else 9),
                                  i["symbol"] not in catch_up,
                                  not (i["symbol"] in catch_up and i["symbol"] in core_us),
+                                 i["market"]=="Crypto",
                                  old.get(i["symbol"],{}).get("last_attempt",""),i["symbol"]))
     intraday_budget=min(intraday_budget,max(0,max_requests-1))
     daily_budget=max_requests-intraday_budget
     chosen=candidates[:daily_budget]
+    if not force and daily_budget>156:
+        cash_due=sum(i["market"]!="Crypto" for i in candidates)
+        chosen=chosen[:max(156,cash_due+32)]
     limited=threading.Event()
     def one(instrument):
         symbol = instrument["symbol"]

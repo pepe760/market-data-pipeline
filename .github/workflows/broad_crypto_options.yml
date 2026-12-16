@@ -2,7 +2,7 @@ name: Crypto option chain snapshots
 on:
   workflow_dispatch:
   schedule:
-    - cron: '13 * * * *'
+    - cron: '8,38 * * * *'
 permissions:
   contents: read
 concurrency:

@@ -83,6 +83,13 @@ def transition(previous, checked, failed, pending):
     for key in checked - pending - failed.keys():
         active.pop(key, None)
     new = sorted(k for k,v in failed.items() if previous.get(k) != v)
+    # A changing count or subset of the same stale markets is one incident.
+    if 'quote_coverage' in failed and 'quote_coverage' in previous:
+        old=set(previous['quote_coverage'].split(','))
+        current=set(failed['quote_coverage'].split(','))
+        if current<=old and 'quote_coverage' in new:
+            new.remove('quote_coverage')
+        failed=dict(failed, quote_coverage=','.join(sorted(old|current)))
     active.update(failed)
     return active, new
 
@@ -97,6 +104,19 @@ def save_state(path, state):
 def gh_read(path):
     return json.loads(subprocess.check_output(['rclone','cat',path,'--retries','3'],
                         stderr=subprocess.DEVNULL,timeout=90))
+
+def coverage_issue(groups, state):
+    if not groups or any(g['target']<=0 for g in groups):
+        raise ValueError('invalid coverage')
+    severe=sorted(g['market'] for g in groups if g['fresh']*2<g['target'])
+    if severe:
+        state['healthy_quotes']=0
+        return ','.join(severe)
+    if all(g['fresh']*10>=9*g['target'] for g in groups):
+        state['healthy_quotes']=state.get('healthy_quotes',0)+1
+    else:
+        state['healthy_quotes']=0
+    return None
 
 def page_due(x,now):
     age=now-stamp(x['generated_at'])
@@ -165,16 +185,17 @@ def main():
             x=json.load(r)
         gaps={g['market']:g['stale'] for g in x['coverage']['groups'] if g['stale']}
         print('Pages',x['generated_at'],'stale',gaps)
+        if not x['markets']:raise ValueError('empty terminal')
+        problem=coverage_issue(x['coverage']['groups'],state)
         checked.add('quote_coverage')
-        if gaps:
-            print('Partial quotes; tracked independently of publication')
-            # A single late quote does not warrant recycling the publisher.
-            severe=sorted(g['market'] for g in x['coverage']['groups']
-                          if g['target'] and g['fresh']*2<g['target'])
-            if severe:failures['quote_coverage']=','.join(severe)
-        if not x['coverage']['groups'] or not x['markets']:raise ValueError('empty terminal')
-        if page_due(x,now):
-            return retry('public_terminal',now-timedelta(hours=3))
+        if problem:
+            failures['quote_coverage']=problem
+        elif state['healthy_quotes']<2:
+            pending.add('quote_coverage')
+        if page_due(x,now) or problem:
+            limited=retry('public_terminal',now-timedelta(hours=3))
+            # The coverage incident already owns its retry limit.
+            return limited and page_due(x,now)
     check('Pages',website)
     def daily():
         data=receipts(root,6)

@@ -74,3 +74,17 @@ class IncidentTests(unittest.TestCase):
         x=dict(generated_at='2026-12-16T00:00:00Z')
         self.assertFalse(w.page_due(x,w.stamp('2026-12-16T00:45:00Z')))
         self.assertTrue(w.page_due(x,w.stamp('2026-12-16T01:31:00Z')))
+
+class CoverageTests(unittest.TestCase):
+    def test_subset_does_not_realert(self):
+        prev={'quote_coverage':'ETF,US'}
+        active,new=w.transition(prev,{'quote_coverage'},{'quote_coverage':'US'},set())
+        self.assertEqual((active,new),(prev,[]))
+        self.assertEqual(w.transition(active,set(),{'quote_coverage':'US,FX'},set())[1],['quote_coverage'])
+
+    def test_recovery(self):
+        state={}
+        for fresh,expected in [(30,0),(95,1),(60,0),(97,1),(92,2)]:
+            issue=w.coverage_issue([dict(market='US',target=100,fresh=fresh)],state)
+            self.assertEqual(issue,'US' if fresh<50 else None)
+            self.assertEqual(state['healthy_quotes'],expected)

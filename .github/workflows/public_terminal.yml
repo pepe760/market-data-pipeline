@@ -56,7 +56,7 @@ jobs:
           if [ "$FULL_REFRESH" = "true" ]; then
             python public_terminal.py --output-dir _site/data --max-requests 1860 --intraday-budget 60 --workers 6 --force --refresh-universe
           else
-            python public_terminal.py --output-dir _site/data --max-requests 180 --intraday-budget 24 --workers 6
+            python public_terminal.py --output-dir _site/data --max-requests 860 --intraday-budget 24 --workers 6
           fi
         env:
           FULL_REFRESH: ${{ inputs.full_refresh }}
