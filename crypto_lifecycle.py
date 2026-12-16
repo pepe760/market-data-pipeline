@@ -1,6 +1,6 @@
 """Small, explicit crypto lifecycle exceptions; no network, price or identity inference.
 
-This registry currently knows only the officially announced EPICUSDT spot
+This registry currently knows the announced EPICUSDT and PNUTUSDT spot
 retirement. An absent override is not certification of another market's lifetime.
 Original archive integers are returned unchanged by the close-clock evaluator.
 """
@@ -34,6 +34,9 @@ def _epic_spot(task):
     return task.get('symbol') == 'EPICUSDT' and task.get('market') == 'spot'
 
 
+PNUT_END = dt.datetime(2026,12,16,12,tzinfo=UTC)
+PNUT_NOTICE = 'https://www.binance.com/en/support/announcement/detail/22be6a6edc4a482987fb477e2d33b6da'
+
 def lifecycle_policy(task):
     """Return this date's expected UTC bar-start seconds and download decision.
 
@@ -43,21 +46,23 @@ def lifecycle_policy(task):
     """
     start, step = _task_clock(task)
     full = list(range(start, start + 86400, step))
-    retired_at = int(EPIC_SPOT_RETIRED_AT.timestamp()) if _epic_spot(task) else None
+    pnut = task.get('symbol')=='PNUTUSDT' and task.get('market')=='spot' and task['date']>='2026-12-16'
+    end = PNUT_END if pnut else EPIC_SPOT_RETIRED_AT if _epic_spot(task) else None
+    retired_at = int(end.timestamp()) if end else None
     expected = [slot for slot in full if retired_at is None or slot < retired_at]
     retired = [slot for slot in full if retired_at is not None and slot >= retired_at]
     status = ('RETIRED_NOT_EXPECTED' if not expected else
               'LIFECYCLE_LIMITED_EXPECTED' if retired else 'FULL_DAY_EXPECTED')
     return {
         'policy_version': POLICY_VERSION,
-        'policy_id': EPIC_RETIREMENT_POLICY if _epic_spot(task) else 'NO_KNOWN_LIFECYCLE_OVERRIDE',
+        'policy_id': 'PNUT_SPOT_20261216T1200Z' if pnut else EPIC_RETIREMENT_POLICY if _epic_spot(task) else 'NO_KNOWN_LIFECYCLE_OVERRIDE',
         'symbol': task['symbol'], 'market': task['market'], 'date': task['date'],
         'interval_seconds': step, 'status': status,
         'expected_slots': expected, 'retired_not_expected_slots': retired,
         'expected': len(expected), 'nominal_full_day_slots': len(full),
         'should_fetch': bool(expected),
-        'retired_at_utc': EPIC_SPOT_RETIRED_AT.isoformat() if _epic_spot(task) else None,
-        'source_url': EPIC_RETIREMENT_SOURCE if _epic_spot(task) else None,
+        'retired_at_utc': end.isoformat() if end else None,
+        'source_url': PNUT_NOTICE if pnut else EPIC_RETIREMENT_SOURCE if _epic_spot(task) else None,
         'qualification': ('SINGLE_OFFICIAL_RETIREMENT_OVERRIDE; '
                           'NO_INCEPTION_OR_OTHER_MARKET_LIFECYCLE_CERTIFICATION; '
                           'NO_FORWARD_FILL_OR_IDENTITY_RELABEL'),

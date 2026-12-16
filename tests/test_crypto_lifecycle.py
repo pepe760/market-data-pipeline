@@ -120,3 +120,9 @@ class Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class Pnut(unittest.TestCase):
+    def test_cut(self):
+        def check(day,market='spot'):
+            return c.lifecycle_policy(dict(kind='crypto',market=market,symbol='PNUTUSDT',date='2026-12-'+day,interval='1h'))['expected']
+        self.assertEqual([check('15'),check('16'),check('17'),check('17','futures')],[24,12,0,24])

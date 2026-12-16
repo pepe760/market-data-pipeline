@@ -323,6 +323,20 @@ def report_cloud_quality(quality,stock_capture_policy):
                 stream.write('\nMissing and rejected counts overlap; do not add them. Null values do not establish no trading. Raw observations and precise per-symbol quality are retained privately. True source/schema/price faults and unattempted tasks still fail; partial windows never enter the complete checkpoint.\n')
     print(json.dumps(result),flush=True)
 
+def extend_spot(config,addition):
+    import copy
+    cfg=copy.deepcopy(config)
+    sym=addition['symbol']
+    if sym in cfg['crypto']:
+        if cfg['crypto_asset_ids'][sym]!=addition['asset_id']:raise ValueError('identity conflict')
+        return cfg
+    cfg['crypto'].append(sym)
+    cfg['crypto_asset_ids'][sym]=addition['asset_id']
+    cfg['crypto_identity_observed_at'][sym]=addition['observed_at']
+    cfg['crypto_identity_evidence'][sym]=addition['evidence']
+    validate(cfg)
+    return cfg
+
 def cloud(lane,shard=0,shards=24,date=None,stock_capture_policy='strict'):
     import pipeline as p
     import subprocess
@@ -360,9 +374,14 @@ def cloud(lane,shard=0,shards=24,date=None,stock_capture_policy='strict'):
                     if identities.get('classification_version')!=2:raise ValueError('native crypto classification required')
                 # Revisit yesterday and the preceding UTC day for one-day catch-up.
                 dates=[date] if date else [str(core.now().date()-dt.timedelta(days=age)) for age in ((2,1) if lane=='crypto1h' else (1,))]
+                base_config=config
+                if lane=='crypto1h' and max(dates)>='2026-12-16':
+                    p.rclone('copyto',remote+'config/crypto_addition_20261216.json',root/'addition.json')
+                    extended=extend_spot(config,json.loads((root/'addition.json').read_text()))
                 outcomes=[]
                 for day in dates:
                     if lane=='crypto1h':
+                        config=extended if day>='2026-12-16' else base_config
                         active=sum(lifecycle.lifecycle_policy({'kind':'crypto','market':'spot','symbol':s,'date':day,'interval':'1h'})['status']=='FULL_DAY_EXPECTED' for s in config['crypto'])
                         if active<300:raise ValueError('at least300 active crypto targets required after known retirement')
                     out,q=collect(config,root,lane,date=day,shard=shard,shards=shards,stock_capture_policy=stock_capture_policy)

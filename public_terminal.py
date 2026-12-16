@@ -138,6 +138,8 @@ def fresh_crypto_universe(target, tickers, now):
               and number(row.get("quoteVolume")) and number(row.get("lastPrice"))
               and number(row.get("closeTime")) is not None
               and now.timestamp()-3600 <= float(row["closeTime"])/1000 <= now.timestamp()+30}
+    from crypto_lifecycle import PNUT_END
+    if now>=PNUT_END:market.pop('PNUT',None)
     selected, used = [], set()
     for page in range(1, 7):
         coins = fetch("https://api.coingecko.com/api/v3/coins/markets?" + urlencode({
@@ -168,6 +170,15 @@ def assemble_universe(config, previous, now, tickers, refresh=False):
         configured_hk = {symbol for symbol, _ in config["hk"]}
         instruments = [row for row in stored["instruments"]
                        if row["market"] != "HK" or row["symbol"] in configured_hk]
+        from crypto_lifecycle import PNUT_END
+        if now>=PNUT_END and any(i['symbol']=='PNUTUSDT' for i in instruments):
+            try:
+                choices=fresh_crypto_universe(config['crypto_target'],tickers,now)
+                used={i['symbol'] for i in instruments}
+                replacement=next(i for i in choices if i['symbol'] not in used)
+                instruments=[replacement if i['symbol']=='PNUTUSDT' else i for i in instruments]
+            except (StopIteration,SourceError):
+                return dict(stored,instruments=instruments,directory_errors=[{'source':'Binance','error':'RETIRED_PAIR_REPLACEMENT_PENDING'}])
         return dict(stored, instruments=instruments)
     errors = []
     directory = {}
