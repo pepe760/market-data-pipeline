@@ -56,14 +56,14 @@ def recover(job,since,inputs=None):
             'broad_stocks':'BROAD_COLLECTION_ENABLED','broad_crypto_hourly':'BROAD_COLLECTION_ENABLED',
             'broad_crypto_options':'BROAD_CRYPTO_OPTIONS_ENABLED'}.get(job)
     if enable and os.getenv(enable,'true')!='true':
-        print('::warning::'+job+' disabled; recovery suppressed')
+        print(''+job+' disabled; recovery suppressed')
         return False
     if state=='REQUEST' and os.environ.get('AUTO_RECOVER')=='true':
         args=['workflow','run',name,'--repo',REPO,'--ref','main']
         for k,v in (inputs or {}).items():args.extend(['-f',k+'='+v])
         gh(*args)
         state='DISPATCHED_PENDING'
-    print('::warning::'+job+' '+state,flush=True)
+    print(job+' '+state,flush=True)
     return state=='LIMIT'
 
 def options_ok(q,hour):
@@ -77,26 +77,83 @@ def stock_ok(q,session):
     return (q.get('grid_last_session',q.get('last_sample_session',''))>=session and q['attempted']+q['already_complete']>=q['configured_symbols']
             and q['capture'].get('capture_status') in ('CAPTURED_WITH_DATA_GAPS','CAPTURED_COMPLETE')
             and q['capture']['unattempted']==0 and (q['bars']>0 or q['already_complete']==q['configured_symbols']))
+def transition(previous, checked, failed, pending):
+    # A dispatch or a skipped deep check is not evidence of recovery.
+    active = dict(previous)
+    for key in checked - pending - failed.keys():
+        active.pop(key, None)
+    new = sorted(k for k,v in failed.items() if previous.get(k) != v)
+    active.update(failed)
+    return active, new
+
+def save_state(path, state):
+    with tempfile.TemporaryDirectory() as d:
+        f=Path(d)/'state.json'
+        f.write_text(json.dumps(state,sort_keys=True))
+        pipeline.rclone('copyto',f,path)
+        if gh_read(path)!=state:
+            raise ValueError('incident ledger readback mismatch')
+
+def gh_read(path):
+    return json.loads(subprocess.check_output(['rclone','cat',path,'--retries','3'],
+                        stderr=subprocess.DEVNULL,timeout=90))
+
+def page_due(x,now):
+    age=now-stamp(x['generated_at'])
+    if age < -timedelta(minutes=2):
+        raise ValueError('future terminal')
+    return age>timedelta(minutes=90)
+
 def main():
     now=datetime.now(UTC)
     hour=now.replace(minute=0,second=0,microsecond=0)
     day=hour.replace(hour=0)
     yesterday=str((day-timedelta(days=1)).date())
     root=pipeline.remote(local=True)
-    failures=[]
+    persist=os.getenv('AUTO_RECOVER')=='true'
+    path=root+'monitoring/collection_guard_v2/state.json'
+    state=gh_read(path) if persist else {'active':{},'hours':[]}
+    previous=state['active']
+    failures={}
+    checked=set()
+    pending=set()
+    current=None
+    def retry(*args):
+        pending.add(current)
+        return recover(*args)
     def check(label,fn):
+        nonlocal current
+        current=label
+        checked.add(label)
         try:
-            if fn(): failures.append(label)
+            if fn(): failures[label]='RETRY_LIMIT'
         except Exception as exc:
-            print('::error::'+label+' verification unavailable '+type(exc).__name__,flush=True)
-            failures.append(label)
+            print(label+' verification unavailable '+type(exc).__name__,flush=True)
+            failures[label]='VERIFY_'+type(exc).__name__
     def options():
-        data=receipts(root+'broad/crypto_options/',2)
+        since=stamp(state.get('checked_at',now.isoformat()))
+        depth=min(30,max(3,int((now-since).total_seconds()/3600)+3))
+        data=receipts(root+'broad/crypto_options/',depth)
+        hours={stamp(h) for h in state['hours']}
+        for q in data:
+            h=stamp(q['created_at']).replace(minute=0,second=0,microsecond=0)
+            if h<=hour and options_ok(q,h): hours.add(h)
+        start=hour-timedelta(hours=24)
+        hours={h for h in hours if h>=start}
+        state['hours']=sorted(h.isoformat() for h in hours)
+        # Exclude the hour just closed during the upload grace period.
+        gaps=[(hour-timedelta(hours=i)).isoformat() for i in range(1 if now.minute>=10 else 2,25)
+              if hour-timedelta(hours=i) not in hours]
+        checked.add('snapshot_history')
+        if gaps:
+            print('Unverified crypto option hours UTC (never backdated)', gaps)
+            failures['snapshot_history']=max(gaps)
         for q in data:
             if options_ok(q,hour):
                 print('crypto options verified',q['created_at'],q['contracts'],'vendor Greeks',q['greek_rows'],'model',q.get('model_greek_rows',0))
                 return
-        if now.minute>=4:return recover('broad_crypto_options',hour)
+        if now.minute>=4:return retry('broad_crypto_options',hour)
+        pending.add(current)
         print('crypto options grace period')
     check('crypto_options',options)
     session=pipeline.closed_sessions(now)[-1]
@@ -108,10 +165,16 @@ def main():
             x=json.load(r)
         gaps={g['market']:g['stale'] for g in x['coverage']['groups'] if g['stale']}
         print('Pages',x['generated_at'],'stale',gaps)
-        if gaps:print('::warning::Public quote coverage partial')
+        checked.add('quote_coverage')
+        if gaps:
+            print('Partial quotes; tracked independently of publication')
+            # A single late quote does not warrant recycling the publisher.
+            severe=sorted(g['market'] for g in x['coverage']['groups']
+                          if g['target'] and g['fresh']*2<g['target'])
+            if severe:failures['quote_coverage']=','.join(severe)
         if not x['coverage']['groups'] or not x['markets']:raise ValueError('empty terminal')
-        if stamp(x['generated_at'])<now-timedelta(minutes=90) or (gaps and now-stamp(x['generated_at'])>timedelta(minutes=35)):
-            return recover('public_terminal',now-timedelta(hours=3))
+        if page_due(x,now):
+            return retry('public_terminal',now-timedelta(hours=3))
     check('Pages',website)
     def daily():
         data=receipts(root,6)
@@ -119,25 +182,25 @@ def main():
         opts=next((q for q in data if q.get('kind')=='options'),None)
         failed=False
         if prices and prices.get('derived_ranges'):
-            print('::warning::Daily high/low derived from 15m bars:',len(prices['derived_ranges']))
+            print('Daily high/low derived from 15m bars:',len(prices['derived_ranges']))
         if not prices or prices['expected_sessions'][-1]<session or prices['status']!='COMPLETE':
-            failed=recover('daily',close)
+            failed=retry('daily',close)
         else:
             print('Daily',prices['expected_sessions'][-1],prices['expected_price_tickers'])
             if any(prices.get(k) for k in ('pending_official_closes','overdue_official_closes','vendor_price_defects')):
-                print('::warning::Close gaps remain')
-                if now-close>timedelta(hours=6): failed=recover('daily',close)
+                print('Close gaps remain')
+                if now-close>timedelta(hours=6): failed=retry('daily',close)
         if not opts or opts['collection_date']<session or opts['status']!='COMPLETE' or not opts['option_rows']:
             # No backdating, no weekend retry of expired chains.
-            if now-close<timedelta(hours=7):failed=recover('options',close) or failed
-            else:print('::warning::Historical option snapshot unavailable')
+            if now-close<timedelta(hours=7):failed=retry('options',close) or failed
+            else:print('Historical option snapshot unavailable')
         else:print('Option snapshot',opts['collection_date'],opts['option_rows'])
         return failed
     def spot():
         deep=now.hour==9 or os.getenv('DEEP')=='true'
         data=receipts(root+'broad/crypto1h/',20 if deep else 4)
         if not any(spot_ok(q,yesterday) for q in data):
-            return recover('broad_crypto_hourly',day)
+            return retry('broad_crypto_hourly',day)
         print('300+ hourly spot symbols verified',yesterday)
         if deep:
             # Only recover demonstrated gaps within the span of the inspected receipts.
@@ -145,15 +208,15 @@ def main():
             for offset in range(2,8):
                 target=str((day-timedelta(days=offset)).date())
                 if target<earliest:
-                    print('::warning::Spot history outside bounded receipt sample')
+                    print('Spot history outside bounded receipt sample')
                     break
                 if not any(spot_ok(q,target) for q in data):
-                    print('::warning::Missing spot day',target)
-                    return recover('broad_crypto_hourly',day,{'date':target})
+                    print('Missing spot day',target)
+                    return retry('broad_crypto_hourly',day,{'date':target})
     def core():
         data=receipts(root+'intraday15m/',1)
         if not data or data[0].get('bar_lane_status')!='COMPLETE' or data[0].get('grid_last_session','')<session or data[0].get('crypto_last_day','')<yesterday:
-            return recover('intraday15m',max(day,close))
+            return retry('intraday15m',max(day,close))
         print('Core bar grid verified. SPY/XSP 15m chains separate, not certified.')
     def stocks():
         def inspect(i):
@@ -162,12 +225,20 @@ def main():
         with ThreadPoolExecutor(4) as pool: rows=list(pool.map(inspect,range(24)))
         missing=[i for i,q in enumerate(rows) if not stock_ok(q,session)]
         print('Stock shards reaching target session',24-len(missing),'of 24')
-        if any(q.get('status')!='COMPLETE' for q in rows): print('::warning::Stock windows partial. Missing slots are not filled synthetically.')
+        if any(q.get('status')!='COMPLETE' for q in rows): print('Stock windows partial. Missing slots are not filled synthetically.')
         if rows:print('Latest shard receipts, missing slots',sum(q.get('capture',{}).get('missing_slots',0) for q in rows))
-        if missing:return recover('broad_stocks',close,{'shards':json.dumps(missing)})
+        if missing:return retry('broad_stocks',close,{'shards':json.dumps(missing)})
     check('daily',daily)
-    check('core',core)
+    # Allow publication of Binance UTC daily archives before recovery.
+    if 6<=now.hour<21:check('core',core)
     if now.hour>=6:check('crypto1h',spot)
     if now.hour in (3,9,16,23) or os.getenv('DEEP')=='true':check('stocks',stocks)
-    if failures:raise SystemExit('Review required: '+','.join(failures))
+    active,new=transition(previous,checked,failures,pending)
+    state.update(active=active,checked_at=now.isoformat())
+    if persist:save_state(path,state)
+    report='Open incidents: '+(', '.join(sorted(active)) or 'none')+' | Recovered: '+(', '.join(sorted(previous.keys()-active.keys())) or 'none')
+    print(report)
+    if os.getenv('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write(report+'\n')
+    if new:raise SystemExit('New or changed incidents: '+','.join(new))
 if __name__=='__main__':main()

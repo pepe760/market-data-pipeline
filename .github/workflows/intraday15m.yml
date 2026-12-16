@@ -2,7 +2,7 @@ name: Private 15-minute research archive
 on:
   workflow_dispatch:
   schedule:
-    - cron: '19 2 * * *'
+    - cron: '19 5 * * *'
 permissions:
   contents: read
 concurrency:

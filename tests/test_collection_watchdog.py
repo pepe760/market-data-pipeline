@@ -56,3 +56,21 @@ class GuardTests(unittest.TestCase):
         quote['open'][0]=103
         result['timestamp'][1]=800
         with self.assertRaises(ValueError):run()
+
+class IncidentTests(unittest.TestCase):
+    def test_once_until_verified_recovery(self):
+        first={'core':'RETRY_LIMIT'}
+        active,new=w.transition({}, {'core'},first,{'core'})
+        self.assertEqual(new,['core'])
+        for checks,failed,pending in [({'core'},first,{'core'}),(set(),{},set()),({'core'},{},{'core'})]:
+            active,new=w.transition(active,checks,failed,pending)
+            self.assertEqual((active,new),(first,[]))
+        self.assertEqual(w.transition(active,{'core'},{'core':'VERIFY_ValueError'},set())[1],['core'])
+        active,new=w.transition(active,{'core'},{},set())
+        self.assertEqual(active,{})
+        self.assertEqual(w.transition(active,{'core'},first,set())[1],['core'])
+
+    def test_page_age_independent_of_sparse_quote(self):
+        x=dict(generated_at='2026-12-16T00:00:00Z')
+        self.assertFalse(w.page_due(x,w.stamp('2026-12-16T00:45:00Z')))
+        self.assertTrue(w.page_due(x,w.stamp('2026-12-16T01:31:00Z')))

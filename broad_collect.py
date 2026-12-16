@@ -335,7 +335,16 @@ def cloud(lane,shard=0,shards=24,date=None,stock_capture_policy='strict'):
         for name in ('checkpoint.json','instrument_cache.json'):
             if name in listing:p.rclone('copyto',remote+'broad/'+prefix+'/'+name,root/name)
         try:
-            if lane=='crypto_options':out,q=collect_options(root)
+            if lane=='crypto_options':
+                # Serialized schedule and backup dispatches can arrive in the same hour.
+                import collection_watchdog as guard
+                hour=core.now().replace(minute=0,second=0,microsecond=0)
+                if 'batches/' in listing:
+                    for prior in guard.receipts(remote+'broad/crypto_options/',2):
+                        if guard.options_ok(prior,hour) and core.now()<hour+dt.timedelta(hours=1):
+                            print('Current UTC hour already sealed; verified receipt, no duplicate write.')
+                            return prior
+                out,q=collect_options(root)
             else:
                 p.rclone('copyto',remote+'config/broad_universe.json',root/'config.json')
                 config=json.loads((root/'config.json').read_text())

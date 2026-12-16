@@ -16,7 +16,7 @@ def timestamp(value):
 def decide(runs,now):
     if now.tzinfo is None:raise ValueError('UTC clock required')
     now=now.astimezone(UTC)
-    due=now.replace(hour=2,minute=19,second=0,microsecond=0)
+    due=now.replace(hour=5,minute=19,second=0,microsecond=0)
     if now<due+dt.timedelta(hours=2):return {'status':'NOT_DUE'}
     valid=[]
     for run in runs:
@@ -50,14 +50,14 @@ class API:
             return json.loads(data) if data else None
 
 def check(api,now):
-    due=now.astimezone(UTC).replace(hour=4,minute=19,second=0,microsecond=0)
+    due=now.astimezone(UTC).replace(hour=7,minute=19,second=0,microsecond=0)
     if now<due:return {'status':'NOT_DUE'}
     metadata=api.call('actions/workflows/'+WORKFLOW)
     if metadata.get('state')!='active':return {'status':'WORKFLOW_DISABLED'}
     data=api.call('actions/workflows/'+WORKFLOW+'/runs?branch=main&per_page=100')
     runs=data['workflow_runs']
     # In high volume, refuse to infer missing history from a truncated API page.
-    if len(runs)>=100 and timestamp(runs[-1]['created_at'])>=now.replace(hour=2,minute=19,second=0,microsecond=0):
+    if len(runs)>=100 and timestamp(runs[-1]['created_at'])>=now.replace(hour=5,minute=19,second=0,microsecond=0):
         return {'status':'HISTORY_TRUNCATED'}
     result=decide(runs,now)
     if result['status']=='DISPATCH_REQUIRED':
@@ -76,7 +76,7 @@ def main():
             f.write('HEALTHY = today completed collector with configured bars and private hash readback. '
                     'Dispatch accepted is PENDING, not successful collection. No option/Greek or price-accuracy certification. '
                     'Same-platform guard cannot guarantee delivery during a GitHub-wide outage.\n')
-    if result['status'] not in {'NOT_DUE','RUNNING','HEALTHY','DISPATCHED_PENDING_VERIFICATION'}:
+    if result['status'] not in {'NOT_DUE','RUNNING','HEALTHY','RETRY_LIMIT','DISPATCHED_PENDING_VERIFICATION'}:
         raise SystemExit(1)
 
 if __name__=='__main__':main()

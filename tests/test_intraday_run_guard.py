@@ -3,9 +3,9 @@ import unittest
 import intraday_run_guard as g
 
 class Tests(unittest.TestCase):
-    def setUp(self):self.now=dt.datetime(2026,10,25,5,tzinfo=g.UTC)
+    def setUp(self):self.now=dt.datetime(2026,10,25,8,tzinfo=g.UTC)
     def runrow(self,**kw):
-        return dict(dict(id=1,head_branch='main',created_at='2026-10-25T04:30:00Z',
+        return dict(dict(id=1,head_branch='main',created_at='2026-10-25T07:30:00Z',
                     event='workflow_dispatch',status='completed',conclusion='success'),**kw)
     def test_sunday_success(self):self.assertEqual(g.decide([self.runrow()],self.now)['status'],'HEALTHY')
     def test_saturday_missing(self):self.assertEqual(g.decide([],self.now-dt.timedelta(days=1))['status'],'DISPATCH_REQUIRED')
