@@ -284,6 +284,8 @@
     const q = typeof a.quality === "object" ? a.quality.status : a.quality;
     const labels = {
       OBSERVED: "已觀測",
+      HISTORICAL_CLOSE: "Nasdaq 歷史收市／最後價",
+      CLOSE_VOLUME_UNKNOWN: "Nasdaq 歷史收市／最後價，成交量未確認",
       OFFICIAL_CLOSE: "Nasdaq 官方收市價",
       SOURCE_ERROR_PREVIOUS_RETAINED: "來源失敗，保留原值",
       SOURCE_ERROR: "來源失敗",
@@ -393,7 +395,7 @@
       note.textContent = "最新報價 " + pending.indicative_last + " · " + hkTime(pending.quote_asof) + "（收市價待核）";
       dt.appendChild(note);
     }
-    if (a.quality === "OFFICIAL_CLOSE")
+    if (["OFFICIAL_CLOSE","HISTORICAL_CLOSE","CLOSE_VOLUME_UNKNOWN"].includes(a.quality))
       dt.title = "報價時點係交易時段收市時間";
     dt.append(
       el(
