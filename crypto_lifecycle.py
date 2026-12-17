@@ -72,8 +72,8 @@ def lifecycle_policy(task):
 def close_clock_policy(task, raw_open, raw_close, divisor):
     """Evaluate exact source close integers without rewriting or rounding them.
 
-    A strict last tick remains the default. The only alternate allowed label is
-    EPICUSDT spot's 2026-10-28 02:00--03:00 UTC terminal 1h bucket: a millisecond
+    A strict last tick remains the default. Only the documented EPIC and PNUT spot
+    terminal one-hour buckets can also have a millisecond
     last-tick label encoded in the archive's microsecond field. Callers must keep
     this result on accepted rows and still enforce grid, OHLCV and missing checks.
     """
@@ -96,6 +96,16 @@ def close_clock_policy(task, raw_open, raw_close, divisor):
         result.update(allowed=True, precision_qualification=(
             'EXACT_MICROSECOND_LAST_TICK_LABEL' if divisor == 1_000_000 else
             'EXACT_MILLISECOND_LAST_TICK_LABEL'))
+        return result
+    # Binance daily ZIP and spot API agree on all twelve PNUT candles.
+    # Preserve the exact final millisecond label in the microsecond field.
+    pnut_end = int(PNUT_END.timestamp()) * 1_000_000
+    if (task.get('symbol') == 'PNUTUSDT' and task.get('market') == 'spot'
+            and task['date'] == '2026-12-16' and step == 3600 and divisor == 1_000_000
+            and raw_open == pnut_end - 3600 * divisor and raw_close == pnut_end - 1000):
+        result.update(allowed=True, close_clock_exception=True,
+                      close_clock_policy_version='PNUT-terminal-20261217-v1',
+                      precision_qualification=TERMINAL_PRECISION_QUALIFICATION.replace('EPIC_', 'PNUT_'))
         return result
     terminal_end = int(EPIC_SPOT_RETIRED_AT.timestamp()) * 1_000_000
     if (_epic_spot(task) and task['date'] == '2026-10-28' and

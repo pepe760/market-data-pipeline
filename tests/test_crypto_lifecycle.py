@@ -126,3 +126,16 @@ class Pnut(unittest.TestCase):
         def check(day,market='spot'):
             return c.lifecycle_policy(dict(kind='crypto',market=market,symbol='PNUTUSDT',date='2026-12-'+day,interval='1h'))['expected']
         self.assertEqual([check('15'),check('16'),check('17'),check('17','futures')],[24,12,0,24])
+
+    def test_pnut_final_hour_only(self):
+        def check(end=1797422399999000, start=1797418800000000, **changes):
+            t=task(symbol='PNUTUSDT',date='2026-12-16')
+            t.update(changes)
+            return c.close_clock_policy(t,start,end,1000000)
+        self.assertTrue(check()['allowed'])
+        self.assertTrue(check()['close_clock_exception'])
+        self.assertIn('PNUT',check()['precision_qualification'])
+        self.assertFalse(check(end=1797422399999001)['allowed'])
+        self.assertFalse(check(start=1797415200000000,end=1797418799999000)['allowed'])
+        for kw in [dict(symbol='BTCUSDT'),dict(market='futures'),dict(date='2026-12-15'),dict(interval='15m')]:
+            self.assertFalse(check(**kw)['allowed'])
