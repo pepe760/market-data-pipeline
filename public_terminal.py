@@ -444,12 +444,21 @@ def active_market(market, now):
     local = now.astimezone(zone)
     if local.weekday() >= 5:
         return market == "FX" and local.weekday() == 6 and local.hour >= 17
-    minute = local.hour*60+local.minute
-    if market == "HK":
-        return 570 <= minute <= 735 or 780 <= minute <= 975
     if market == "FX":
         return True
-    return 570 <= minute <= 975
+    # Match the cash calendar used for completed sessions, including early
+    # closes, exchange holidays and Hong Kong's lunch break.
+    import exchange_calendars as xc
+    cal = xc.get_calendar("XHKG" if market == "HK" else "XNYS")
+    day = local.date().isoformat()
+    if not cal.is_session(day):
+        return False
+    grace = timedelta(minutes=15)
+    if not cal.session_open(day) <= now <= cal.session_close(day) + grace:
+        return False
+    if cal.session_has_break(day):
+        return not (cal.session_break_start(day) + grace < now < cal.session_break_end(day))
+    return True
 
 
 def empty_row(instrument):

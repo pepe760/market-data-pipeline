@@ -174,6 +174,16 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(row["quality"],"SOURCE_ERROR_PREVIOUS_RETAINED")
         self.assertEqual(result["status"],"PARTIAL")
 
+    def test_holidays_early_closes_and_lunch(self):
+        for market, day, clock, active in [
+            ("HK",24,"03:59",True), ("HK",24,"05:08",False),
+            ("HK",25,"02:07",False), ("HK",23,"04:35",False),
+            ("HK",23,"05:02",True), ("US",24,"17:59",True),
+            ("ETF",24,"19:08",False), ("US",25,"16:00",False),
+            ("Crypto",25,"16:00",True)]:
+            now = datetime.fromisoformat(f"2026-12-{day}T{clock}:00+00:00")
+            self.assertEqual(terminal.active_market(market, now), active, (market,day,clock))
+
     def test_weekend_crypto_and_unobserved_stock_freshness(self):
         now=datetime(2026,11,7,15,tzinfo=timezone.utc)
         self.assertTrue(terminal.active_market("Crypto",now))
