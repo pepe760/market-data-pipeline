@@ -293,6 +293,7 @@
     };
     return (
       (labels[q] || (q && !["OK", "FRESH"].includes(q) ? q : "")) +
+      (a.fx_quiet_window ? " · 外匯假期或週末，見報價時間" : "") +
       (a.fresh === false && a.price != null ? " · 較舊" : "")
     );
   }
