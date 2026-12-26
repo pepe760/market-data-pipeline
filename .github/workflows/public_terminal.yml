@@ -22,6 +22,38 @@ concurrency:
   group: public-terminal-writer
   cancel-in-progress: false
 jobs:
+  option-fallback:
+    # Only an independent timer tick can launch the writer. Never chain
+    # writer -> workflow_run -> writer. No checkout or Drive credentials.
+    if: >-
+      github.repository == 'pepe760/market-data-pipeline' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'schedule' &&
+      vars.BROAD_CRYPTO_OPTIONS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Request a missing hourly writer with bounded retries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          hour=$(date -u +%Y-%m-%dT%H)
+          lane=broad_crypto_options.yml
+          repo=pepe760/market-data-pipeline
+          runs=$(gh api "repos/$repo/actions/workflows/$lane/runs?branch=main&per_page=30")
+          covered=$(jq -r --arg hour "$hour" '
+            [.workflow_runs[] | select(.created_at | startswith($hour))] as $current |
+            (any(.workflow_runs[]; .status != "completed") or
+             any($current[]; .conclusion == "success") or
+             ([$current[] | select(.event == "workflow_dispatch")] | length) >= 2)
+          ' <<< "$runs")
+          if [[ "$covered" == "true" ]]; then
+            echo "Current writer already covered, active or at retry limit."
+          elif [[ "$hour" == "$(date -u +%Y-%m-%dT%H)" ]]; then
+            gh workflow run "$lane" --repo "$repo" --ref main
+          fi
   publish:
     if: >-
       github.repository == 'pepe760/market-data-pipeline' && github.ref == 'refs/heads/main' &&

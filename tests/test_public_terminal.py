@@ -363,3 +363,24 @@ class TerminalTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+class FxWindowTests(unittest.TestCase):
+    def test_holiday_and_week_boundary(self):
+        for clock, expected in [('2026-12-25T15:07', False),
+                                ('2026-12-26T00:31', False),
+                                ('2027-01-01T12:00', False),
+                                ('2026-12-18T21:59', True),
+                                ('2026-12-18T22:00', False),
+                                ('2026-12-27T21:59', False),
+                                ('2026-12-27T22:00', True),
+                                ('2026-07-05T21:00', True)]:
+            now = datetime.fromisoformat(clock+'+00:00')
+            self.assertEqual(terminal.active_market('FX', now), expected, clock)
+            self.assertTrue(terminal.active_market('Crypto', now))
+
+    def test_quiet_window_does_not_hide_old_or_missing_price(self):
+        t=datetime.fromisoformat('2026-12-26T00:31:00+00:00')
+        row=dict(market='FX', price_asof='2026-12-25T08:19:42Z')
+        self.assertTrue(terminal.freshness(row,t))
+        self.assertFalse(terminal.freshness(dict(row,price_asof='2026-12-21T08:19:42Z'),t))
+        self.assertFalse(terminal.freshness(dict(row,price_asof=None),t))

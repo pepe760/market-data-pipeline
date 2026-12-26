@@ -88,3 +88,20 @@ class CoverageTests(unittest.TestCase):
             issue=w.coverage_issue([dict(market='US',target=100,fresh=fresh)],state)
             self.assertEqual(issue,'US' if fresh<50 else None)
             self.assertEqual(state['healthy_quotes'],expected)
+
+    def test_recovery_needs_two_distinct_snapshots(self):
+        state={}
+        group=[dict(market='FX',target=12,fresh=12)]
+        for at in ['2026-12-25T15:00:00Z','2026-12-25T15:00:00+00:00']:
+            self.assertIsNone(w.coverage_issue(group,state,at))
+            self.assertEqual(state['healthy_quotes'],1)
+        with self.assertRaises(ValueError):
+            w.coverage_issue(group,state,'2026-12-25T14:30:00Z')
+        self.assertIsNone(w.coverage_issue(group,state,'2026-12-25T15:30:00Z'))
+        self.assertEqual(state['healthy_quotes'],2)
+
+    def test_snapshot_history_same_gap_stays_open_without_repeat(self):
+        previous={'snapshot_history':'2026-12-25T23:00:00+00:00'}
+        checked=set(previous)
+        self.assertEqual(w.transition(previous,checked,previous,set()),(previous,[]))
+        self.assertEqual(w.transition(previous,checked,{},set()),({},[]))

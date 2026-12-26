@@ -442,10 +442,15 @@ def active_market(market, now):
         return True
     zone = ZoneInfo("Asia/Hong_Kong" if market == "HK" else "America/New_York")
     local = now.astimezone(zone)
-    if local.weekday() >= 5:
-        return market == "FX" and local.weekday() == 6 and local.hour >= 17
     if market == "FX":
-        return True
+        # Monitoring convention for thin Yahoo spot updates. FX has no
+        # single global holiday calendar. Keep the source clock visible.
+        if (local.month, local.day) in {(12, 25), (1, 1)}:
+            return False
+        return local.weekday() < 4 or (local.weekday() == 4 and local.hour < 17) or (
+            local.weekday() == 6 and local.hour >= 17)
+    if local.weekday() >= 5:
+        return False
     # Match the cash calendar used for completed sessions, including early
     # closes, exchange holidays and Hong Kong's lunch break.
     import exchange_calendars as xc
@@ -643,6 +648,8 @@ def collect(previous, output_dir, *, max_requests=180, workers=6, force=False,
     finished=utc_now()
     benchmarks={s:rows.get(s,{}) for s in ("SPY","BTCUSDT","2800.HK")}
     for row in markets:
+        if row["market"] == "FX":
+            row["fx_quiet_window"] = not active_market("FX", finished)
         row["fresh"]=freshness(row,finished,latest_close.get(row["market"]))
         peer=benchmarks["2800.HK" if row["market"]=="HK" else "BTCUSDT" if row["market"]=="Crypto" else "SPY"]
         row["rs"]={}

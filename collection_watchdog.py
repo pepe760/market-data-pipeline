@@ -105,15 +105,22 @@ def gh_read(path):
     return json.loads(subprocess.check_output(['rclone','cat',path,'--retries','3'],
                         stderr=subprocess.DEVNULL,timeout=90))
 
-def coverage_issue(groups, state):
+def coverage_issue(groups, state, generated_at=None):
     if not groups or any(g['target']<=0 for g in groups):
         raise ValueError('invalid coverage')
+    # A second read of the same cached page is not a second recovery.
+    prior = state.get('last_quote_snapshot')
+    if generated_at is not None:
+        if prior and stamp(generated_at) < stamp(prior):
+            raise ValueError('terminal snapshot moved backwards')
+        state['last_quote_snapshot'] = generated_at
     severe=sorted(g['market'] for g in groups if g['fresh']*2<g['target'])
     if severe:
         state['healthy_quotes']=0
         return ','.join(severe)
     if all(g['fresh']*10>=9*g['target'] for g in groups):
-        state['healthy_quotes']=state.get('healthy_quotes',0)+1
+        if generated_at is None or not prior or stamp(generated_at) > stamp(prior):
+            state['healthy_quotes']=state.get('healthy_quotes',0)+1
     else:
         state['healthy_quotes']=0
     return None
@@ -152,7 +159,9 @@ def main():
             failures[label]='VERIFY_'+type(exc).__name__
     def options():
         since=stamp(state.get('checked_at',now.isoformat()))
-        depth=min(30,max(3,int((now-since).total_seconds()/3600)+3))
+        # Reconcile the trailing day on a deep audit. Normal polling
+        # reads a bounded tail and keeps previously verified hours.
+        depth=30 if os.getenv('DEEP')=='true' else min(30,max(3,int((now-since).total_seconds()/3600)+3))
         data=receipts(root+'broad/crypto_options/',depth)
         hours={stamp(h) for h in state['hours']}
         for q in data:
@@ -164,6 +173,7 @@ def main():
         # Exclude the hour just closed during the upload grace period.
         gaps=[(hour-timedelta(hours=i)).isoformat() for i in range(1 if now.minute>=10 else 2,25)
               if hour-timedelta(hours=i) not in hours]
+        state['unverified_hours_utc'] = gaps
         checked.add('snapshot_history')
         if gaps:
             print('Unverified crypto option hours UTC (never backdated)', gaps)
@@ -186,16 +196,22 @@ def main():
         gaps={g['market']:g['stale'] for g in x['coverage']['groups'] if g['stale']}
         print('Pages',x['generated_at'],'stale',gaps)
         if not x['markets']:raise ValueError('empty terminal')
-        problem=coverage_issue(x['coverage']['groups'],state)
+        due = page_due(x,now)
+        problem=coverage_issue(x['coverage']['groups'],state,x['generated_at'])
         checked.add('quote_coverage')
         if problem:
             failures['quote_coverage']=problem
-        elif state['healthy_quotes']<2:
+        elif due or state.get('healthy_quotes',0)<2:
             pending.add('quote_coverage')
-        if page_due(x,now) or problem:
-            limited=retry('public_terminal',now-timedelta(hours=3))
+        if due or problem:
+            # Completed refreshes before this stale snapshot are not
+            # failed retries for the current delay.
+            since = now-timedelta(hours=3)
+            if due:
+                since = max(since, stamp(x['generated_at']))
+            limited=retry('public_terminal',since)
             # The coverage incident already owns its retry limit.
-            return limited and page_due(x,now)
+            return limited and due
     check('Pages',website)
     def daily():
         data=receipts(root,6)
