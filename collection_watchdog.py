@@ -120,7 +120,7 @@ def market5_hour(receipt):
     try:
         counts = receipt["base_counts"]
         if (receipt.get("lane") != "crypto_market5" or receipt.get("schema_version") != 1
-                or receipt.get("status") != "USABLE"
+                or receipt.get("scope_version") != 2 or receipt.get("status") != "USABLE"
                 or not {"gate", "bitget"}.intersection(receipt["healthy_order_feeds"])
                 or counts["dated_basis"] < 1 or any(counts[k] < 300 for k in
                     ("funding_rate", "open_interest", "perp_premium", "l1_imbalance"))):

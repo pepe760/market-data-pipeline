@@ -27,7 +27,7 @@ def check(root, hour):
     receipts = guard.receipts(root, 12, option_hours=(hour, hour))
     if any(guard.market5_hour(q) == hour for q in receipts):
         return "VERIFIED"
-    attempts = sum(q.get("lane") == market5.LANE and
+    attempts = sum(q.get("lane") == market5.LANE and q.get("scope_version") == 2 and
                    hour_of(guard.stamp(q["started_at"])) == hour for q in receipts)
     return "RETRY_CAP" if attempts >= 2 else "NEEDED"
 

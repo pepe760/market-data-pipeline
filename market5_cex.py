@@ -10,7 +10,7 @@ from urllib.parse import quote, unquote
 _BYBIT = "https://api.bybit.com/v5/market/"
 _BITGET = "https://api.bitget.com/api/v3/market/"
 _KUCOIN = "https://api-futures.kucoin.com/api/v1/"
-_METADATA = ("symbolType", "instrumentType", "marketRegion", "isRwa", "marketType",
+_METADATA = ("symbolType", "instrumentType", "marketRegion", "isRwa", "marketType", "assetClass",
              "subMarketType", "displayName", "fullName", "status", "contractType",
              "type", "isInverse", "settleCurrency", "settleCoin")
 _REQUIRED = ("mark", "index", "bid", "ask", "bid_size", "ask_size", "open_interest")

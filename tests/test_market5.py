@@ -25,7 +25,7 @@ def row(**extra):
 
 
 def receipt():
-    return dict(lane=m.LANE, schema_version=1, started_at=m.utc(T), created_at=m.utc(T+2000),
+    return dict(lane=m.LANE, scope_version=2, schema_version=1, started_at=m.utc(T), created_at=m.utc(T+2000),
                 healthy_order_feeds=["gate"], status="USABLE", base_counts={k: 310 for k in m.METRICS})
 
 
@@ -56,6 +56,13 @@ class Derivatives(unittest.TestCase):
         self.assertEqual(row(funding_rate=0)["funding_rate"], 0)
         self.assertEqual(m.counts([row(), row(base="BTC"), row(base="A", isRwa="YES"),
                                    row(base="XAU", category="Commodities")])["any"], 1)
+
+    def test_kucoin_market_can_include_commodities(self):
+        for asset in ("METAL", "COMMODITY", "STOCK", None):
+            self.assertEqual(row(venue="kucoin", marketType="CRYPTO", assetClass=asset)["scope"], "other")
+        self.assertEqual(row(venue="kucoin", marketType="CRYPTO", assetClass="CRYPTO")["scope"],
+                         "crypto_candidate")
+        self.assertIsNone(guard.market5_hour(dict(receipt(), scope_version=1)))
 
     def test_broad_gate_without_fabricating_events(self):
         tape = dict(start=T, end=T+1000, calls=[])

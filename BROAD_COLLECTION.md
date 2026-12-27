@@ -215,7 +215,7 @@ batch. Set `BROAD_CRYPTO_MARKET5_ENABLED=true` after verification to schedule at
 :12 and :42 UTC daily including weekends, plus a fallback on completion of
 the same repository's main crypto options job. All triggers share one writer.
 One usable snapshot per UTC hour stops further uploads. At most two sealed
-attempts per hour. GitHub can delay or skip triggers. The existing collection
+attempts per hour per scope version. GitHub can delay or skip triggers. The existing collection
 watchdog independently tracks the last 24 hours from first enablement, with
 a ten-minute grace for closed hours. It can request a current-hour retry from
 minute 20. A missed historical quote is never inferred.
@@ -241,6 +241,12 @@ private folder `broad/crypto_market5/batches/<UTC-start>-<id>/` holds data.
   Filter scope=crypto_candidate. Vendor flags and native categories screen out
   identified TradFi/RWA, and XBT maps to BTC. Labels can still contain
   stablecoins, multipliers, aliases or collisions. They are not verified IDs.
+  Use scope_version=2 in quality.json. The initial acceptance batch without
+  this field is superseded. KuCoin now requires both marketType and assetClass
+  to be CRYPTO. joint_perp_labels counts labels with funding, OI, L1 imbalance
+  and mark/index premium on the same perpetual instrument at one venue.
+  Across batches, select the first usable capture per UTC hour and scope
+  version before joining snapshots. Deduplicate liquidation events separately.
 - Funding is fractional. Separate current, predicted and last rates and
   funding_interval_hours. Null periods stay unknown. OI uses oi_unit and
   native contract definitions. Never add raw OI across incompatible units.

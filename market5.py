@@ -31,7 +31,8 @@ def scope(row):
         return "other"
     if row["venue"] == "bitget" and str(row.get("instrumentType")).lower() != "crypto":
         return "other"
-    if row["venue"] == "kucoin" and row.get("marketType") != "CRYPTO":
+    if row["venue"] == "kucoin" and (row.get("marketType") != "CRYPTO"
+                                      or row.get("assetClass") != "CRYPTO"):
         return "other"
     if row["venue"] == "bybit" and str(row.get("symbolType") or "").lower() not in ("", "crypto"):
         return "other"
@@ -113,7 +114,10 @@ def summarize(tape, rows, stats, events, feeds):
     floor = (start // HOUR == end // HOUR and bool({"bitget", "gate"}.intersection(ok))
              and c["dated_basis"] > 0
              and all(c[k] >= MIN_BASES for k in METRICS if k not in ("dated_basis", "x_perp_premium")))
-    return dict(schema_version=1, lane=LANE, started_at=utc(start), created_at=utc(end),
+    joint = {r["base_label"] for r in rows if r["scope"] == "crypto_candidate"
+             and all(r[k] is not None for k in ("perp_premium", "open_interest", "funding_rate", "l1_imbalance"))}
+    return dict(schema_version=1, scope_version=2, lane=LANE, joint_perp_labels=len(joint),
+                started_at=utc(start), created_at=utc(end),
                 status="USABLE" if floor else "BELOW_FLOOR", coverage="PARTIAL",
                 coverage_unit="candidate base labels, not distinct crypto assets",
                 rows=len(rows), excluded_other=sum(r["scope"] == "other" for r in rows),
