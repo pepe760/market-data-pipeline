@@ -29,7 +29,7 @@ then exact-symbol intersect with fresh official Nasdaq current directories:
 |---|---|---|---|
 | stocks15m | Yahoo/chart;5,549 candidates /24 stable shards,max2 simultaneous | Tue-Sat16:13HKT, BROAD_COLLECTION_ENABLED | broad/stocks15m/part00..23/ |
 | crypto1h | Binance official archive;300 qualified distinct USDT base-symbol pairs | daily12:29HKT inclweekends, BROAD_COLLECTION_ENABLED | broad/crypto1h/ |
-| crypto_options | Deribit active metadata + per-settlement full-chain summaries | hourly atminute43, BROAD_CRYPTO_OPTIONS_ENABLED | broad/crypto_options/ |
+| crypto_options | Deribit active metadata + per-settlement full-chain summaries | one snapshot per UTC hour, attempts at :08 / :23 / :38 / :53, BROAD_CRYPTO_OPTIONS_ENABLED | broad/crypto_options/ |
 
 Activation and remote hash acceptance must be checked in dated task receipts;
 the existence of workflow source is NOT proof of deployment. All schedules are
@@ -98,11 +98,32 @@ includes bid/ask,mark,mark IV,OI,24hvolume and vendor underlying/index.
 - `mark_iv_vendor_percent` is percent. Mark/IV are not trades or fills.
 - No native Greek/size endpoint collected: `greeks=null`, `bid_ask_size=null`.
 - Same-summary underlying is NOT a synchronous executable spot quote or PIT join.
-- Active instruments seeded from public endpoint and cached24h. New metadata
-  mismatches remain PARTIAL and raw responses retained; no inferred contracts.
+- The collector reads fresh instrument metadata. It refreshes once on unknown
+  instruments and keeps unresolved batches PARTIAL with their raw responses.
 - Compressed options JSONL and raw response ZIP retain lossless bytes + original
   SHA256 mapping. Initial uncompressed pilot ~10MB/snapshot; compression tested
   separately. Actual daily storage and Google quota must still be monitored.
+
+### Hourly option recovery
+
+Keep `BROAD_CRYPTO_OPTIONS_ENABLED` enabled for automatic collection. The
+scheduled job, collection watchdog, independent collector completions and
+reserve all use the same serialized writer. A retry verifies the existing
+commit marker, manifest and quality receipt before it skips a covered hour.
+A complete hour requires one UTC observation hour, at least 7 distinct assets,
+at least 300 contracts and no unresolved instrument IDs. Mixed-hour batches
+stay partial. Preserve past holes when snapshots were missed.
+
+`crypto_reserve.yml` schedules a rolling set of 17 GitHub environment waits.
+Each environment must have a matching wait timer in repository settings,
+with no secrets or manual approvals. Use `crypto-reserve-NNNm` for the
+zero-padded minutes 002, 047, 092, …, 722 in steps of 45. After provisioning,
+dispatch the workflow on main once. A waiting run is expected. Check the
+first job after two minutes and the outstanding final timer. Independent
+workflows and the two-hour cron can refresh the window after five hours.
+A timer checks the current hour only and can request the writer when
+needed. Delayed Actions, provider outages or failed storage can still leave
+gaps. Check the watchdog's private receipt history to confirm actual coverage.
 
 ## Integrity and local use
 
