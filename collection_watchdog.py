@@ -66,7 +66,8 @@ def recover(job,since,inputs=None):
     state=decision(runs,since)
     enable={'daily':'PIPELINE_ENABLED','options':'OPTIONS_ENABLED','intraday15m':'INTRADAY15M_ENABLED',
             'broad_stocks':'BROAD_COLLECTION_ENABLED','broad_crypto_hourly':'BROAD_COLLECTION_ENABLED',
-            'broad_crypto_options':'BROAD_CRYPTO_OPTIONS_ENABLED'}.get(job)
+            'broad_crypto_options':'BROAD_CRYPTO_OPTIONS_ENABLED',
+            'crypto_market5':'BROAD_CRYPTO_MARKET5_ENABLED'}.get(job)
     if enable and os.getenv(enable,'true')!='true':
         print(''+job+' disabled; recovery suppressed')
         return False
@@ -114,16 +115,39 @@ def ccxt_hour(receipt):
         return None
 
 
+def market5_hour(receipt):
+    """Validate the minimum useful breadth separately from total listed rows."""
+    try:
+        counts = receipt["base_counts"]
+        if (receipt.get("lane") != "crypto_market5" or receipt.get("schema_version") != 1
+                or receipt.get("status") != "USABLE"
+                or not {"gate", "bitget"}.intersection(receipt["healthy_order_feeds"])
+                or counts["dated_basis"] < 1 or any(counts[k] < 300 for k in
+                    ("funding_rate", "open_interest", "perp_premium", "l1_imbalance"))):
+            return None
+        start, end = (stamp(receipt[k]) for k in ("started_at", "created_at"))
+        if not start.tzinfo or not end.tzinfo or not start < end <= start + timedelta(minutes=5):
+            return None
+        h = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        return h if end < h + timedelta(hours=1) else None
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
 def reconcile_ccxt(state, data, now):
+    return reconcile_feed(state, data, now, "ccxt", ccxt_hour)
+
+
+def reconcile_feed(state, data, now, prefix, extract):
     """Start tracking at the first enabled check, with the same upload grace as the primary."""
     hour = now.replace(minute=0,second=0,microsecond=0)
-    start = stamp(state.setdefault('ccxt_monitor_start', hour.isoformat()))
+    start = stamp(state.setdefault(prefix+'_monitor_start', hour.isoformat()))
     first = max(start, hour-timedelta(hours=24))
-    seen = {stamp(x) for x in state.get('ccxt_verified_hours', [])}
-    seen.update(ccxt_hour(q) for q in data)
+    seen = {stamp(x) for x in state.get(prefix+'_verified_hours', [])}
+    seen.update(extract(q) for q in data)
     seen = {h for h in seen if h is not None and first <= h <= hour}
-    state['ccxt_verified_hours'] = sorted(h.isoformat() for h in seen)
-    state['ccxt_missing_hours'] = [
+    state[prefix+'_verified_hours'] = sorted(h.isoformat() for h in seen)
+    state[prefix+'_missing_hours'] = [
         h.isoformat() for i in range(1 if now.minute >= 10 else 2,25)
         if (h := hour-timedelta(hours=i)) >= first and h not in seen]
     return hour in seen
@@ -285,6 +309,23 @@ def main():
             recover('broad_crypto_options',hour)
     if os.getenv('BROAD_CRYPTO_CCXT_ENABLED')=='true' and os.getenv('BROAD_CRYPTO_OPTIONS_ENABLED')=='true':
         check('ccxt_history',sample_check)
+    def market5_check():
+        since=stamp(state.get('checked_at',now.isoformat()))
+        depth=24 if os.getenv('DEEP')=='true' else min(24,max(1,int((now-since).total_seconds()/3600)+1))
+        data=receipts(root+'broad/crypto_market5/',96,option_hours=(hour-timedelta(hours=depth),hour))
+        ok=reconcile_feed(state,data,now,'market5',market5_hour)
+        checked.add('market5_history')
+        if state['market5_missing_hours']:
+            failures['market5_history']='MISSING_OR_THIN_DERIVATIVES'
+            print('Derivatives missing or thin closed hours:',len(state['market5_missing_hours']))
+        if ok:
+            print('Derivatives minimum coverage receipt verified')
+        elif (now.minute>=20 and datetime.now(UTC).replace(minute=0,second=0,microsecond=0)==hour):
+            return retry('crypto_market5',hour)
+        else:
+            pending.add('market5')
+    if os.getenv('BROAD_CRYPTO_MARKET5_ENABLED')=='true':
+        check('market5',market5_check)
     session=pipeline.closed_sessions(now)[-1]
     import exchange_calendars as xc
     close=xc.get_calendar('XNYS').session_close(session).to_pydatetime()

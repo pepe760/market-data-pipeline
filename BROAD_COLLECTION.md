@@ -207,3 +207,66 @@ Daily Yahoo range recovery only follows two Invalid OHLCV reads. A continuous re
 The options writer has four best-effort UTC triggers per hour (:08, :23, :38, :53). Scheduled public-terminal ticks also check for a missing hourly writer and request a bounded dispatch. Workflow completions and manual page refreshes cannot trigger the fallback. The serialized writer verifies an existing complete receipt before skipping a duplicate. Only the receipt proves capture. If both GitHub scheduling and the local Mac are unavailable, missed option quotes cannot be reconstructed. A deep guard pass reconciles the latest 30 batches and records missing hours in the rolling 24-hour window. Historical gaps age out of the alert, not into the dataset.
 
 FX freshness uses the existing closed-market age limit over the New York Friday 17:00 to Sunday 17:00 break and on December 25 and January 1 (New York dates). This is an operational quiet window; timestamps remain the vendor's. The guard needs two distinct healthy page snapshots to clear a coverage alarm.
+
+## Hourly derivatives and recent liquidation orders
+
+`crypto_market5.yml` runs on main. Dispatch with `sample=true` to test one private
+batch. Set `BROAD_CRYPTO_MARKET5_ENABLED=true` after verification to schedule at
+:12 and :42 UTC daily including weekends, plus a fallback on completion of
+the same repository's main crypto options job. All triggers share one writer.
+One usable snapshot per UTC hour stops further uploads. At most two sealed
+attempts per hour. GitHub can delay or skip triggers. The existing collection
+watchdog independently tracks the last 24 hours from first enablement, with
+a ten-minute grace for closed hours. It can request a current-hour retry from
+minute 20. A missed historical quote is never inferred.
+
+The read-only collector requests listed instruments in bulk from Bitget,
+Bybit, KuCoin, Gate, Kraken, OKX, MEXC, Binance USD-M and BingX, subject
+to availability. It uses public exchange endpoints directly. The existing
+CCXT option sample is independent. No keys, account endpoints, orders,
+proxies or geographic workarounds. Max 70 logical GETs and one transient
+retry each, 80 MB response budget. Missing source data remains visible.
+The Drive writer replays recorded responses offline, verifies the uploaded
+payload by downloading it and publishes the commit marker last. Only the
+private folder `broad/crypto_market5/batches/<UTC-start>-<id>/` holds data.
+
+- Open `coverage.csv` to find which venues supplied each metric by candidate
+  base label. See `quality.json` for aggregate checks, retrieval errors,
+  truncated pages and exclusions. A usable batch needs 300 candidate labels
+  each for funding, OI, perpetual premium and book imbalance, one conventional
+  dated basis, one untruncated Gate or Bitget order feed, and a single UTC
+  observation hour. These are monitoring floors. Coverage is always partial.
+- `markets.jsonl.gz` preserves native instrument, venue, quote, expiry,
+  receipt and source clocks (Unix ms). Only use values after observed_ms.
+  Filter scope=crypto_candidate. Vendor flags and native categories screen out
+  identified TradFi/RWA, and XBT maps to BTC. Labels can still contain
+  stablecoins, multipliers, aliases or collisions. They are not verified IDs.
+- Funding is fractional. Separate current, predicted and last rates and
+  funding_interval_hours. Null periods stay unknown. OI uses oi_unit and
+  native contract definitions. Never add raw OI across incompatible units.
+- Mark / same-venue index minus one gives dated_basis for fixed expiry,
+  perp_premium for perpetuals, and x_perp_premium separately for funded
+  X-Perps. Simple annual basis uses 365 days and remaining time at receipt.
+  L1 imbalance is (bid size − ask size) / (bid size + ask size), with two
+  positive sizes and an uncrossed, unlocked book. It measures one level.
+  When available, check source stamps within 120 seconds for books and
+  300 seconds for other inputs, allowing five seconds of positive skew and
+  60 seconds between mark and index. Missing clocks give receipt-only evidence.
+- `liquidations.jsonl.gz` records the trailing three hours before capture.
+  Gate USDT and Bitget futures orders can be delayed, capped or unavailable.
+  Bitfinex margin/derivative triggers and executions are different observations.
+  Do not treat orders as executed volume or absence as zero liquidations.
+  Run `python3 market5.py <batch-dir> ... > events.jsonl` locally over overlapping
+  windows to verify sealed batches and keep the first receipt per event_id.
+  Fingerprints can conflate identical records across page boundaries. Respect
+  received_ms when replaying history.
+- `responses.zip` holds successful raw JSON bodies and requests.json with request
+  order, receipt times and failures. With the matching source.zip extracted
+  locally, call `market5.materialize(path_to_responses_zip)` for offline replay.
+  No public artifacts, raw responses, positions or Drive credentials in logs.
+
+Market references include [MEXC](https://www.mexc.com/api-docs/futures/market-endpoints/get-ticker-contract-market-data),
+[Binance](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Mark-Price),
+[Gate](https://www.gate.com/docs/developers/apiv4/en/futures/),
+[Bitget](https://www.bitget.com/docs/catalog/market/derivatives) and
+[Bitfinex](https://docs.bitfinex.com/reference/rest-public-liquidations).
