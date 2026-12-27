@@ -97,6 +97,39 @@ def option_hour(q):
 
 def options_ok(q,hour):
     return option_hour(q)==hour
+def ccxt_hour(receipt):
+    """Only the exchange sample counts here. A complete model chain cannot clear it."""
+    if (receipt.get('lane') != 'crypto_options_ccxt' or receipt.get('schema_version') != 1
+        or receipt.get('scope') != 'BTC_ETH_PAIRED_NEAR_ATM_SAMPLE'
+        or receipt.get('status') != 'COMPLETE'
+        or any(receipt.get(k) != 12 for k in ('contracts','target','valid_contracts'))):
+        return None
+    try:
+        start,end = (stamp(receipt[k]) for k in ('started_at','created_at'))
+        if not start.tzinfo or not end.tzinfo or end < start:
+            return None
+        h = start.astimezone(UTC).replace(minute=0,second=0,microsecond=0)
+        return h if end < h + timedelta(hours=1) else None
+    except (KeyError,AttributeError,TypeError,ValueError,OverflowError):
+        return None
+
+
+def reconcile_ccxt(state, data, now):
+    """Start tracking at the first enabled check, with the same upload grace as the primary."""
+    hour = now.replace(minute=0,second=0,microsecond=0)
+    start = stamp(state.setdefault('ccxt_monitor_start', hour.isoformat()))
+    first = max(start, hour-timedelta(hours=24))
+    seen = {stamp(x) for x in state.get('ccxt_verified_hours', [])}
+    seen.update(ccxt_hour(q) for q in data)
+    seen = {h for h in seen if h is not None and first <= h <= hour}
+    state['ccxt_verified_hours'] = sorted(h.isoformat() for h in seen)
+    state['ccxt_missing_hours'] = [
+        h.isoformat() for i in range(1 if now.minute >= 10 else 2,25)
+        if (h := hour-timedelta(hours=i)) >= first and h not in seen]
+    return hour in seen
+
+
+
 def spot_ok(q,day):
     return (q.get('date')==day and q['status']=='COMPLETE'
             and q['qualified_symbols']+q['already_complete']>=300)
@@ -232,6 +265,26 @@ def main():
         pending.add(current)
         print('crypto options grace period')
     check('crypto_options',options)
+    def sample_check():
+        since=stamp(state.get('checked_at',now.isoformat()))
+        depth=24 if os.getenv('DEEP')=='true' else min(24,max(1,int((now-since).total_seconds()/3600)+1))
+        data=receipts(root+'broad/crypto_options_ccxt/',96,option_hours=(hour-timedelta(hours=depth),hour))
+        current_ok=reconcile_ccxt(state,data,now)
+        if state['ccxt_missing_hours']:
+            # Stable signature until all holes in the window roll out or verify.
+            failures['ccxt_history']='MISSING_EXCHANGE_SAMPLE'
+            print('CCXT missing closed hours:',len(state['ccxt_missing_hours']))
+        if current_ok:
+            print('CCXT receipt verified: 12 of 12')
+        elif (now.minute>=20 and hour.isoformat() in state['hours']
+              and 'crypto_options' not in pending and 'crypto_options' not in failures
+              and datetime.now(UTC).replace(minute=0,second=0,microsecond=0)==hour):
+            # Reuse the bounded serial path. Primary skips the sealed hour.
+            # Never clear historical gaps or treat accepted dispatch as a sample.
+            pending.add('ccxt_history')
+            recover('broad_crypto_options',hour)
+    if os.getenv('BROAD_CRYPTO_CCXT_ENABLED')=='true' and os.getenv('BROAD_CRYPTO_OPTIONS_ENABLED')=='true':
+        check('ccxt_history',sample_check)
     session=pipeline.closed_sessions(now)[-1]
     import exchange_calendars as xc
     close=xc.get_calendar('XNYS').session_close(session).to_pydatetime()

@@ -33,3 +33,11 @@ snapshots. Cancelled or absent jobs are detected by timeout. Failure to deliver
 a ping fails only the reporting job, never rerun a completed writer to resend it.
 When updating the frozen forward launcher retain the monitor job and reusable
 workflow. Pause the matching check before deliberately disabling a schedule.
+
+When both crypto option flags are enabled, the watchdog independently verifies
+the hourly CCXT sample in private storage. Full-chain success cannot clear
+a missing exchange sample. Monitoring starts at the first enabled check.
+The current hour can retry after minute 20 within the existing writer budget.
+Past hours enter the 24-hour incident window after ten minutes of upload grace.
+The private ledger lists exact holes. Repeated gaps keep one incident open.
+Recovery after the window moves does not restore lost quotes.
