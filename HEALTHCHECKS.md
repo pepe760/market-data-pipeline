@@ -1,0 +1,35 @@
+# Independent delivery checks
+
+Only the default branch calls the local reusable workflow. The reporting job
+runs separately with no checkout and no repository permissions. Give each
+check its own UUID ping URL in Actions secrets. The endpoint receives an
+empty success or failure request. Do not put URLs in the repository, logs,
+job summaries or artifacts.
+
+| Secret | What it measures | Deadline |
+| --- | --- | --- |
+| HC_COLLECTION_RUN | Collection watchdog completed its private ledger write and readback | 60 min period + 60 min grace |
+| HC_COLLECTION_STATUS | Open incidents in the existing collection guard | Explicit failure while open, 24 h period + 1 h grace for missing status |
+| HC_FORWARD_PAPER | Pinned forward job completed, including its private receipt | UTC 23 1,6,10 * * 1-6 plus 3 h grace |
+
+The watchdog checks daily prices and options, the core grid, stock capture
+shards, hourly crypto bars, crypto option snapshots and public quote freshness
+at their existing cadences. It does not certify every bar. In particular,
+partial stock observations remain partial. The separate optional SPY/XSP
+intraday chain is outside this guard. Equity option receipts must match the
+target US session. Missing evidence after seven hours is an incident.
+
+A new incident can fail the audit step even after a verified ledger update.
+Conversely a repeat incident can have a green workflow. Both cases send
+liveness success and incident failure. If no incidents remain but a retry or
+confirmation is pending, the incident signal is withheld. A successful audit
+with no open or pending issues clears it. A gap leaving a rolling window
+does not restore the missing observations. A forward pass may be a calendar
+check with no event due. It is not independent approval of a paper return.
+
+On an alert inspect the named workflow, then its private receipt. Let
+scheduled retries run. Never ping green manually or reconstruct old option
+snapshots. Cancelled or absent jobs are detected by timeout. Failure to deliver
+a ping fails only the reporting job, never rerun a completed writer to resend it.
+When updating the frozen forward launcher retain the monitor job and reusable
+workflow. Pause the matching check before deliberately disabling a schedule.

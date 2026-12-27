@@ -1,0 +1,80 @@
+name: Private heartbeat delivery
+on:
+  workflow_call:
+    inputs:
+      lane:
+        type: string
+        required: true
+      result:
+        type: string
+        required: true
+      incidents:
+        type: string
+        default: ''
+    secrets:
+      heartbeat:
+        required: true
+      quality:
+        required: false
+permissions: {}
+jobs:
+  signal:
+    if: github.repository == 'pepe760/market-data-pipeline' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      # Isolated runner. No checkout, storage keys, report, symbol or incident text.
+      - name: Send outcome only
+        env:
+          LANE: ${{ inputs.lane }}
+          OUTCOME: ${{ inputs.result }}
+          INCIDENTS: ${{ inputs.incidents }}
+          HEARTBEAT: ${{ secrets.heartbeat }}
+          QUALITY: ${{ secrets.quality }}
+        run: |
+          python3 -IB - <<'PY'
+          import http.client, os, re, time
+
+          def signal(url, failed):
+              valid = re.fullmatch(r'https://hc-ping\.com/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})', url)
+              if not valid:
+                  return False
+              path = '/' + valid[1] + ('/fail' if failed else '')
+              for wait in (0, 2, 5):
+                  time.sleep(wait)
+                  conn = http.client.HTTPSConnection('hc-ping.com', timeout=10)
+                  try:
+                      conn.request('GET', path)
+                      response = conn.getresponse()
+                      if response.status == 200 and response.read(64).strip() == b'OK':
+                          return True
+                      if response.status < 500 and response.status != 429:
+                          return False
+                  except (OSError, http.client.HTTPException):
+                      pass
+                  finally:
+                      conn.close()
+              return False
+
+          def main():
+              lane, result, incidents = (os.environ[k] for k in ('LANE','OUTCOME','INCIDENTS'))
+              if lane == 'forward':
+                  return signal(os.environ['HEARTBEAT'], result != 'success')
+              if lane != 'collection':
+                  return False
+              # A new incident makes the audit exit nonzero *after* its receipt.
+              # A repeated incident can exit zero. Use the persisted state in both cases.
+              if incidents not in ('open', 'clear', 'pending'):
+                  return signal(os.environ['HEARTBEAT'], True) and result != 'success'
+              alive = signal(os.environ['HEARTBEAT'], False)
+              if incidents == 'pending':
+                  print('Recovery pending; no change to the data health signal.')
+                  return alive
+              quality = signal(os.environ['QUALITY'], incidents == 'open')
+              return quality and alive
+
+          if __name__ == '__main__':
+              if not main():
+                  raise SystemExit('Heartbeat delivery not verified. Check the monitor configuration.')
+              print('Healthchecks acknowledged the signal.')
+          PY

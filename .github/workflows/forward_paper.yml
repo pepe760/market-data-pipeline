@@ -96,3 +96,15 @@ jobs:
               print('Private run status:',stage)
               sys.exit(0 if stage=='verified' else 1)
           PY
+  monitor:
+    needs: observe
+    if: >-
+      always() && !cancelled() && github.repository == 'pepe760/market-data-pipeline' &&
+      github.ref == 'refs/heads/main' && needs.observe.result != 'skipped'
+    permissions: {}
+    uses: ./.github/workflows/healthchecks.yml
+    with:
+      lane: forward
+      result: ${{ needs.observe.result }}
+    secrets:
+      heartbeat: ${{ secrets.HC_FORWARD_PAPER }}

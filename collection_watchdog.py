@@ -93,6 +93,25 @@ def transition(previous, checked, failed, pending):
     active.update(failed)
     return active, new
 
+def check_option_session(rows, state, session, elapsed):
+    # The latest receipt can be a later holiday or a retry. Preserve the
+    # verified session when its receipt ages out of the bounded read window.
+    if any(q.get('kind') == 'options' and q.get('collection_date') == session
+           and q.get('status') == 'COMPLETE' and q.get('option_rows', 0) > 0
+           for q in rows):
+        state['verified_options_session'] = session
+    if state.get('verified_options_session') == session:
+        return 'clear'
+    return 'open' if elapsed >= timedelta(hours=7) else 'pending'
+
+def report_incidents(active, pending, output):
+    # Called only after the private state has been re-read and compared.
+    # A pending retry never clears an existing incident. Send no labels externally.
+    if output:
+        status = 'open' if active else 'pending' if pending else 'clear'
+        with open(output, 'a', encoding='utf-8') as f:
+            print('incidents=' + status, file=f)
+
 def save_state(path, state):
     with tempfile.TemporaryDirectory() as d:
         f=Path(d)/'state.json'
@@ -217,6 +236,12 @@ def main():
         data=receipts(root,6)
         prices=next((q for q in data if q.get('expected_sessions')),None)
         opts=next((q for q in data if q.get('kind')=='options'),None)
+        outcome = check_option_session(data, state, session, now-close)
+        checked.add('option_session')
+        if outcome == 'open':
+            failures['option_session'] = 'SESSION_NOT_VERIFIED'
+        elif outcome == 'pending':
+            pending.add('option_session')
         failed=False
         if prices and prices.get('derived_ranges'):
             print('Daily high/low derived from 15m bars:',len(prices['derived_ranges']))
@@ -272,7 +297,9 @@ def main():
     if now.hour in (3,9,16,23) or os.getenv('DEEP')=='true':check('stocks',stocks)
     active,new=transition(previous,checked,failures,pending)
     state.update(active=active,checked_at=now.isoformat())
-    if persist:save_state(path,state)
+    if persist:
+        save_state(path, state)
+        report_incidents(active, pending, os.getenv('GITHUB_OUTPUT'))
     report='Open incidents: '+(', '.join(sorted(active)) or 'none')+' | Recovered: '+(', '.join(sorted(previous.keys()-active.keys())) or 'none')
     print(report)
     if os.getenv('GITHUB_STEP_SUMMARY'):
