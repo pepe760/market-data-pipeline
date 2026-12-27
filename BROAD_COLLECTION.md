@@ -96,13 +96,47 @@ includes bid/ask,mark,mark IV,OI,24hvolume and vendor underlying/index.
 - Premium currency is settlement currency; strike currency is instrument counter
   currency. InverseBTC premiums must NOT be mistaken for USD premiums.
 - `mark_iv_vendor_percent` is percent. Mark/IV are not trades or fills.
-- No native Greek/size endpoint collected: `greeks=null`, `bid_ask_size=null`.
+- The full chain has `greeks=null` and `bid_ask_size=null`. Its separate
+  `model_greeks` field uses Black-76 with discount factor 1.
 - Same-summary underlying is NOT a synchronous executable spot quote or PIT join.
 - The collector reads fresh instrument metadata. It refreshes once on unknown
   instruments and keeps unresolved batches PARTIAL with their raw responses.
 - Compressed options JSONL and raw response ZIP retain lossless bytes + original
   SHA256 mapping. Initial uncompressed pilot ~10MB/snapshot; compression tested
   separately. Actual daily storage and Google quota must still be monitored.
+
+### Optional hourly CCXT sample
+
+On main, set `BROAD_CRYPTO_CCXT_ENABLED=true` or dispatch with
+`ccxt_sample=true`. A successful existing writer enables an independent,
+nonblocking job with its own concurrency group. The original schedule,
+full-chain archive, recovery timers and historical gaps remain unchanged.
+A verified complete receipt for this UTC hour skips public requests.
+A workflow success alone cannot verify the optional job.
+
+The sampler selects BTC and ETH inverse call/put pairs with positive open
+interest, two-sided summaries and strikes within 10% of the summary forward.
+It takes the nearest eligible distinct expiries to 7, 30 and 90 days, then
+the nearest paired strike for each. At most 12 public `fetch_greeks` ticker
+reads plus four transient retries. CCXT runs in a disposable container
+without Drive access. Update the package pin in the workflow together
+with `VERSION` in `deribit_ccxt.py`.
+
+The standard-library writer verifies private
+`broad/crypto_options_ccxt/batches/` payloads and reads back the final marker.
+`sample.json` keeps parsed CCXT results including exchange `info`, selected
+metadata and selection summaries. `options.jsonl.gz` separates selection,
+request, exchange ticker and retrieval times. Displayed amounts retain
+Deribit's native units. `exchange_greeks` holds delta, gamma, vega, theta
+and rho. Underlying, index and mark IV percent come from the same ticker
+and stay null when unavailable. No synchronous joins, execution claims,
+backfills or full-chain coverage claims. COMPLETE requires 12 valid contracts
+with exchange and retrieval timestamps within one UTC hour,
+matching IDs and fields, positive uncrossed BBO with sizes and fresh clocks
+(maximum 120 seconds old or 5 seconds ahead). Flagged rows retain their
+source privately and suppress normalized metrics. PARTIAL receipts permit
+another attempt. A failed request without any selected observations leaves
+the hour uncovered.
 
 ### Hourly option recovery
 
