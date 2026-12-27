@@ -23,12 +23,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   option-fallback:
-    # Only an independent timer tick can launch the writer. Never chain
-    # writer -> workflow_run -> writer. No checkout or Drive credentials.
+    # Independent collectors also offer a recovery opportunity even when
+    # the timer was skipped. Never chain the option writer into itself.
     if: >-
       github.repository == 'pepe760/market-data-pipeline' &&
-      github.ref == 'refs/heads/main' && github.event_name == 'schedule' &&
-      vars.BROAD_CRYPTO_OPTIONS_ENABLED == 'true'
+      github.ref == 'refs/heads/main' && vars.BROAD_CRYPTO_OPTIONS_ENABLED == 'true' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
+        contains(fromJSON('["Daily collection","Daily option snapshots","Private 15-minute research archive","Broad crypto hourly bars"]'), github.event.workflow_run.name)))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

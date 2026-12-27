@@ -28,10 +28,22 @@ def verified(p):
         data['last_sample_session']=max((r['bar_start'][:10] for r in json.loads(raw)['rows']),default='')
     return data
 
-def receipts(root,n):
+def receipts(root,n,*,option_hours=None):
     base=root+'batches'
     names=subprocess.check_output(['rclone','lsf',base,'--dirs-only','--retries','2'],stderr=subprocess.DEVNULL,timeout=60,text=True)
-    names=sorted([s[:-1] for s in names.splitlines() if re.fullmatch(r'\d{8}T\d{6}Z-[0-9a-f]{12}/',s)])[-n:]
+    names=sorted(s[:-1] for s in names.splitlines() if re.fullmatch(r'\d{8}T\d{6}Z-[0-9a-f]{12}/',s))
+    if option_hours is not None:
+        start,end=option_hours
+        # Folder names record batch start, not observation. Allow a writer
+        # that began in the preceding hour (job timeout is 15 minutes).
+        first=(start-timedelta(hours=1)).strftime('%Y%m%dT%H')
+        last=(end+timedelta(hours=1)).strftime('%Y%m%dT%H')
+        names=[s for s in names if first<=s<last]
+        if len(names)>n:
+            # A truncated current-hour scan cannot establish absence.
+            raise ValueError('option receipt scan limit')
+    else:
+        names=names[-n:]
     out=[]
     for name in reversed(names):
         with tempfile.TemporaryDirectory() as d:
@@ -66,10 +78,25 @@ def recover(job,since,inputs=None):
     print(job+' '+state,flush=True)
     return state=='LIMIT'
 
+def option_hour(q):
+    # Error evidence may have no observation time. It must never mask
+    # another receipt or prevent recovery of a still-open hour.
+    if q.get('lane')!='crypto_options' or q.get('status')!='COMPLETE':
+        return None
+    assets=q.get('underlying_assets')
+    if (not isinstance(assets,list) or type(q.get('contracts')) is not int
+            or q['contracts']<300 or q.get('unknown_metadata')):
+        return None
+    try:
+        if len(set(assets))<7:return None
+        observed=stamp(q['created_at'])
+        if observed.tzinfo is None:return None
+        return observed.astimezone(UTC).replace(minute=0,second=0,microsecond=0)
+    except (KeyError,AttributeError,TypeError,ValueError,OverflowError):
+        return None
+
 def options_ok(q,hour):
-    return (q.get('lane')=='crypto_options' and q.get('status')=='COMPLETE'
-        and hour<=stamp(q['created_at'])<hour+timedelta(hours=1)
-        and len(q['underlying_assets'])>=7 and q['contracts']>=300)
+    return option_hour(q)==hour
 def spot_ok(q,day):
     return (q.get('date')==day and q['status']=='COMPLETE'
             and q['qualified_symbols']+q['already_complete']>=300)
@@ -180,12 +207,12 @@ def main():
         since=stamp(state.get('checked_at',now.isoformat()))
         # Reconcile the trailing day on a deep audit. Normal polling
         # reads a bounded tail and keeps previously verified hours.
-        depth=30 if os.getenv('DEEP')=='true' else min(30,max(3,int((now-since).total_seconds()/3600)+3))
-        data=receipts(root+'broad/crypto_options/',depth)
+        depth=24 if os.getenv('DEEP')=='true' else min(24,max(1,int((now-since).total_seconds()/3600)+1))
+        data=receipts(root+'broad/crypto_options/',64,option_hours=(hour-timedelta(hours=depth),hour))
         hours={stamp(h) for h in state['hours']}
         for q in data:
-            h=stamp(q['created_at']).replace(minute=0,second=0,microsecond=0)
-            if h<=hour and options_ok(q,h): hours.add(h)
+            h=option_hour(q)
+            if h is not None and h<=hour: hours.add(h)
         start=hour-timedelta(hours=24)
         hours={h for h in hours if h>=start}
         state['hours']=sorted(h.isoformat() for h in hours)
@@ -199,7 +226,7 @@ def main():
             failures['snapshot_history']=max(gaps)
         for q in data:
             if options_ok(q,hour):
-                print('crypto options verified',q['created_at'],q['contracts'],'vendor Greeks',q['greek_rows'],'model',q.get('model_greek_rows',0))
+                print('crypto options verified',q['created_at'],q['contracts'],'vendor Greeks',q.get('greek_rows'),'model',q.get('model_greek_rows',0))
                 return
         if now.minute>=4:return retry('broad_crypto_options',hour)
         pending.add(current)

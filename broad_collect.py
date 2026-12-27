@@ -227,30 +227,33 @@ def collect_options(root):
             if any(not isinstance(currency,str) or not __import__('re').fullmatch('[A-Z0-9]{2,15}',currency) for currency in currencies):raise ValueError('currency')
             cache.write_bytes(blob)
             return metadata,currencies
-        summaries=[];counts={}
+        summaries=[];counts={};summary_times=[]
         def fetch_summaries(currencies):
             # At most ten distinct currency reads plus two metadata reads (<=12).
             if len(set(counts)|set(currencies))>10:raise ValueError('unexpected settlement universe')
             for currency in currencies:
                 if currency in counts:continue
                 blob=http.get('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?'+urllib.parse.urlencode({'currency':currency,'kind':'option'}))
+                summary_times.append(core.now())
                 stash(currency+'_summary.json',blob);obj=json.loads(blob)
                 if not isinstance(obj,dict) or 'error' in obj or not isinstance(obj.get('result'),list):raise core.SourceError('SUMMARY_SCHEMA')
                 summaries.extend(obj['result']);counts[currency]=len(obj['result'])
         metadata,currencies=instruments('instruments.json')
         fetch_summaries(currencies)
-        observed=core.now().isoformat();rows,unknown=option_rows(metadata,summaries,observed)
+        observed=summary_times[-1].isoformat();rows,unknown=option_rows(metadata,summaries,observed)
         initial_unknown=len(unknown);refreshed=bool(unknown)
         if refreshed:
             # Listings can change between the first metadata and summary reads.
             # Reconcile once, retaining both raw metadata observations as evidence.
             metadata,currencies=instruments('instruments_refresh.json')
             fetch_summaries(currencies)
-            observed=core.now().isoformat();rows,unknown=option_rows(metadata,summaries,observed)
+            # Metadata refresh alone cannot move quotes into a later hour.
+            observed=summary_times[-1].isoformat();rows,unknown=option_rows(metadata,summaries,observed)
         if not rows:raise core.SourceError('NO_OPTION_ROWS')
         with gzip.open(out/'options.jsonl.gz','wt') as f:
             for r in rows:f.write(json.dumps(r,allow_nan=False)+'\n')
-        q={'schema_version':1,'lane':'crypto_options','created_at':observed,'status':'COMPLETE' if len(rows)>=300 and not unknown else 'PARTIAL',
+        single_hour=len({t.replace(minute=0,second=0,microsecond=0) for t in summary_times})==1
+        q={'schema_version':1,'lane':'crypto_options','created_at':observed,'status':'COMPLETE' if len(rows)>=300 and not unknown and single_hour else 'PARTIAL',
           'contracts':len(rows),'underlying_assets':sorted({r['underlying_asset'] for r in rows}),
           'settlement_currencies':sorted(counts),'summary_counts':counts,'unknown_metadata':unknown,
           'metadata_policy':'FRESH_EACH_SNAPSHOT_REFRESH_ON_UNKNOWN_ONCE_NO_CACHE_FALLBACK',
@@ -258,6 +261,7 @@ def collect_options(root):
           'bbo_flagged':sum(bool(r['flags']) for r in rows),'greek_rows':0,'model_greek_rows':sum(r['model_greeks'] is not None for r in rows),
           'qualification':'CURRENT_SUMMARY_NOT_HOURLY_HISTORY_NOT_EXECUTABLE_QUOTES; MARK_IV_NOT_GREEKS; 300 contracts is not300 coins',
           'independent_crosscheck':'PENDING','requests':http.used_calls}
+        if not single_hour:q['qualification']+='; MIXED_UTC_HOURS'
         core.save(out/'quality.json',q);core.seal(out);core.verify(out);core.import_batch(out,root/'catalog.sqlite')
         # No instrument IDs, ranking rows or error payloads in public logs.
         print(json.dumps({k:q[k] for k in ('status','lane','contracts','underlying_assets','greek_rows','model_greek_rows','requests')}),flush=True);return out,q
@@ -291,6 +295,9 @@ def transfer(root,prefix,mode):
 
 def run_exit_code(quality,stock_capture_policy='strict'):
     if stock_capture_policy not in ('strict','observed-source'):raise ValueError('stock capture policy')
+    if quality.get('lane')=='crypto_options':
+        from collection_watchdog import option_hour
+        return 0 if option_hour(quality) is not None else 2
     if quality.get('lane')=='stocks15m' and stock_capture_policy=='observed-source':
         capture=quality.get('capture',{})
         bars,already=quality.get('bars',0),quality.get('already_complete',0)
@@ -301,6 +308,8 @@ def run_exit_code(quality,stock_capture_policy='strict'):
 
 def report_cloud_quality(quality,stock_capture_policy):
     result={'status':quality['status'],'lane':quality['lane'],'remote_hash_readback':'PASS'}
+    if quality['lane']=='crypto_options':
+        result['hourly_coverage']='FAIL' if run_exit_code(quality) else 'PASS'
     if quality['lane']=='stocks15m':
         result.update(data_status=quality['status'],capture_status=quality['capture']['capture_status'],
             capture_policy=stock_capture_policy,bars=quality['bars'],
@@ -352,12 +361,18 @@ def cloud(lane,shard=0,shards=24,date=None,stock_capture_policy='strict'):
             if lane=='crypto_options':
                 # Serialized schedule and backup dispatches can arrive in the same hour.
                 import collection_watchdog as guard
-                hour=core.now().replace(minute=0,second=0,microsecond=0)
                 if 'batches/' in listing:
-                    for prior in guard.receipts(remote+'broad/crypto_options/',2):
-                        if guard.options_ok(prior,hour) and core.now()<hour+dt.timedelta(hours=1):
-                            print('Current UTC hour already sealed; verified receipt, no duplicate write.')
-                            return prior
+                    # Re-evaluate once if the hour changed while checking Drive.
+                    for _ in range(2):
+                        hour=core.now().replace(minute=0,second=0,microsecond=0)
+                        prior=guard.receipts(remote+'broad/crypto_options/',24,option_hours=(hour,hour))
+                        if core.now().replace(minute=0,second=0,microsecond=0)!=hour:continue
+                        for q in prior:
+                            if guard.options_ok(q,hour):
+                                print('Current UTC hour already sealed; verified receipt, no duplicate write.')
+                                return q
+                        break
+                    else:raise ValueError('unstable receipt clock')
                 out,q=collect_options(root)
             else:
                 p.rclone('copyto',remote+'config/broad_universe.json',root/'config.json')

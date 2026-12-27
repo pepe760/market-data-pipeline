@@ -1,0 +1,119 @@
+name: Crypto option reserve
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 */2 * * *'
+  workflow_run:
+    # Never arm from the option writer or from its downstream terminal.
+    workflows: ['Collection quality watchdog', 'Private 15-minute research archive', 'Broad crypto hourly bars', 'Daily collection', 'Daily option snapshots', 'Forward paper monitoring']
+    types: [completed]
+    branches: [main]
+permissions: {}
+jobs:
+  arm:
+    if: >-
+      github.repository == 'pepe760/market-data-pipeline' &&
+      github.ref == 'refs/heads/main' && vars.BROAD_CRYPTO_OPTIONS_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    concurrency:
+      group: crypto-option-reserve-arm
+      cancel-in-progress: false
+    permissions:
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      create: ${{ steps.plan.outputs.create }}
+    steps:
+      - id: plan
+        name: Keep a rolling overlap without stacking duplicate schedules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -IB - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import json, os, subprocess
+          def api(path):
+              return json.loads(subprocess.check_output(
+                  ['gh','api','repos/pepe760/market-data-pipeline/actions/'+path],
+                  timeout=25,stderr=subprocess.DEVNULL))
+          def covered(now, current, runs):
+              for run in runs:
+                  if run['id']==current or run['status'] not in ('waiting','pending','in_progress','queued'):
+                      continue
+                  if datetime.fromisoformat(run['created_at']) < now-timedelta(hours=5):
+                      continue
+                  # Only a real outstanding final timer suppresses the next window.
+                  jobs=api('runs/%d/jobs?per_page=40' % run['id'])['jobs']
+                  if any(j['name']=='reserve-722' and j['status'] in ('waiting','pending','queued') for j in jobs):
+                      return True
+              return False
+          if __name__=='__main__':
+              runs=api('workflows/crypto_reserve.yml/runs?branch=main&per_page=100')['workflow_runs']
+              ready=not covered(datetime.now(timezone.utc),int(os.environ['GITHUB_RUN_ID']),runs)
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+                  print('create='+str(ready).lower(),file=f)
+              print('Arming up to 12 hours ahead.' if ready else 'Existing window is still armed.')
+          PY
+  reserve:
+    name: reserve-${{ matrix.delay }}
+    needs: arm
+    if: needs.arm.outputs.create == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        delay: ['002','047','092','137','182','227','272','317','362','407','452','497','542','587','632','677','722']
+    # The environment waits on GitHub's side, without occupying a runner.
+    environment:
+      name: crypto-reserve-${{ matrix.delay }}m
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Check the live UTC hour and request the existing serial writer only when needed
+        if: vars.BROAD_CRYPTO_OPTIONS_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELAY: ${{ matrix.delay }}
+        run: |
+          python3 -IB - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import json, os, subprocess, time
+          REPO='pepe760/market-data-pipeline'
+          PATH='repos/'+REPO+'/actions/workflows/broad_crypto_options.yml'
+          def decision(now,runs):
+              hour=now.replace(minute=0,second=0,microsecond=0)
+              current=[r for r in runs if datetime.fromisoformat(r['created_at'])>=hour]
+              if any(r['conclusion']=='success' for r in current):
+                  return 'writer already succeeded'
+              if any(r['status']!='completed' and datetime.fromisoformat(r['created_at'])>=now-timedelta(minutes=16) for r in runs):
+                  return 'writer active'
+              if sum(r['event']=='workflow_dispatch' for r in current)>=2:
+                  return 'retry limit'
+              return 'dispatch'
+          def api(*args):
+              return subprocess.check_output(['gh','api',*args],timeout=20,stderr=subprocess.DEVNULL)
+          def run():
+              plan=json.loads(api('repos/'+REPO+'/actions/runs/'+os.environ['GITHUB_RUN_ID']))
+              earliest=datetime.fromisoformat(plan['created_at'])+timedelta(minutes=int(os.environ['DELAY']))
+              if datetime.now(timezone.utc)+timedelta(seconds=10)<earliest:
+                  raise SystemExit('Wait timer missing or shorter than configured. No dispatch.')
+              for wait in (0,3,8):
+                  time.sleep(wait)
+                  try:
+                      rows=json.loads(api(PATH+'/runs?branch=main&per_page=40'))['workflow_runs']
+                      break
+                  except (subprocess.SubprocessError,ValueError):
+                      continue
+              else:
+                  raise SystemExit('Writer state unavailable.')
+              reason=decision(datetime.now(timezone.utc),rows)
+              if reason=='dispatch':
+                  # One POST only: a timeout may already have launched the writer.
+                  api('--method','POST',PATH+'/dispatches','-f','ref=main')
+              print('Crypto option reserve:',reason)
+          if __name__=='__main__':
+              run()
+          PY
