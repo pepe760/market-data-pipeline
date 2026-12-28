@@ -12,6 +12,15 @@ job summaries or artifacts.
 | HC_COLLECTION_STATUS | Open incidents in the existing collection guard | Explicit failure while open, 24 h period + 1 h grace for missing status |
 | HC_FORWARD_PAPER | Pinned forward job completed, including its private receipt | UTC 23 1,6,10 * * 1-6 plus 3 h grace |
 
+The watchdog also checks for a missing forward trigger 30 to 155 minutes
+after each Monday–Saturday UTC slot, leaving room for the 22-minute writer
+before the three-hour deadline. The isolated job can request the existing
+main-branch workflow only when no writer is active and no run was created
+since the slot. Even failed or cancelled attempts suppress that request.
+The reserve has no Drive or Healthchecks credentials. Only the original
+workflow can verify the receipt and report forward health. A late scheduler
+may still start a run, subject to the same writer lock and event checks.
+
 The watchdog checks daily prices and options, the core grid, stock capture
 shards, hourly crypto bars, crypto option snapshots and public quote freshness
 at their existing cadences. It does not certify every bar. In particular,

@@ -9,6 +9,12 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(w.options_ok(q,self.hour))
         self.assertFalse(w.options_ok(q,self.hour+w.timedelta(hours=1)))
         self.assertFalse(w.options_ok(dict(q,status='PARTIAL'),self.hour))
+    def test_derivatives_reserve_timing(self):
+        for minute, due in [(3, False), (4, True), (7, True), (20, True)]:
+            t = self.hour.replace(minute=minute, second=59)
+            self.assertEqual(w.market5_retry_due(t,t),due)
+        self.assertFalse(w.market5_retry_due(self.hour.replace(minute=58),self.hour+w.timedelta(hours=1)))
+
     def test_running_and_limits(self):
         r=dict(created_at=self.hour.isoformat(),event='workflow_dispatch',status='completed')
         self.assertEqual(w.decision([r],self.hour),'REQUEST')
@@ -69,6 +75,13 @@ class IncidentTests(unittest.TestCase):
         active,new=w.transition(active,{'core'},{},set())
         self.assertEqual(active,{})
         self.assertEqual(w.transition(active,{'core'},first,set())[1],['core'])
+
+    def test_lunch_page_needs_new_snapshot_after_reopen_grace(self):
+        x = dict(generated_at='2026-12-28T05:08:43Z', markets=[{'market':'HK'}])
+        self.assertFalse(w.page_due(x,w.stamp('2026-12-28T05:30:00Z')))
+        self.assertTrue(w.page_due(x,w.stamp('2026-12-28T06:08:35Z')))
+        x['generated_at']='2026-12-28T05:41:00Z'
+        self.assertFalse(w.page_due(x,w.stamp('2026-12-28T06:08:35Z')))
 
     def test_page_age_independent_of_sparse_quote(self):
         x=dict(generated_at='2026-12-16T00:00:00Z')

@@ -184,6 +184,21 @@ class TerminalTests(unittest.TestCase):
             now = datetime.fromisoformat(f"2026-12-{day}T{clock}:00+00:00")
             self.assertEqual(terminal.active_market(market, now), active, (market,day,clock))
 
+    def test_hk_reopen_counts_trading_minutes_only_for_successful_refresh(self):
+        now = datetime(2026,12,28,5,8,tzinfo=timezone.utc)
+        row = dict(market='HK',price_asof='2026-12-28T03:59:00Z',
+                   received_at='2026-12-28T05:07:00Z',quality='OBSERVED',errors=[])
+        self.assertTrue(terminal.freshness(row,now))
+        self.assertTrue(terminal.freshness(row,now.replace(minute=39)))
+        self.assertFalse(terminal.freshness(row,now.replace(minute=40)))
+        self.assertFalse(terminal.freshness(row,now,'2026-12-28'))
+        for changes in (dict(price_asof='2026-12-28T03:25:00Z'),
+                        dict(received_at='2026-12-28T04:01:00Z'), dict(errors=['timeout']),
+                        dict(quality='SOURCE_ERROR_PREVIOUS_RETAINED'), dict(market='Crypto')):
+            self.assertFalse(terminal.freshness(dict(row,**changes),now))
+        self.assertIsNone(terminal.hk_lunch(now.replace(day=24)))
+        self.assertIsNone(terminal.hk_lunch(now.replace(day=27)))
+
     def test_weekend_crypto_and_unobserved_stock_freshness(self):
         now=datetime(2026,11,7,15,tzinfo=timezone.utc)
         self.assertTrue(terminal.active_market("Crypto",now))

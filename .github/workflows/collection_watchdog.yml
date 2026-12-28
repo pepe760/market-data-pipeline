@@ -14,6 +14,47 @@ concurrency:
   group: collection-quality-watchdog
   cancel-in-progress: false
 jobs:
+  forward-reserve:
+    if: github.repository == 'pepe760/market-data-pipeline' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 2
+    steps:
+      - name: Cover a missing forward trigger without retrying a writer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -IB - <<'PY'
+          import json, subprocess
+          from datetime import datetime, timedelta, timezone
+
+          REPO = 'pepe760/market-data-pipeline'
+          WORKFLOW = 'forward_paper.yml'
+
+          def reserve(now):
+              if now.weekday() == 6:
+                  return 'No Sunday slot'
+              slots = [now.replace(hour=h, minute=23, second=0, microsecond=0) for h in (1, 6, 10)]
+              due = next((t for t in slots if timedelta(minutes=30) <= now-t < timedelta(minutes=155)), None)
+              if due is None:
+                  return 'Outside reserve window'
+              url = f'repos/{REPO}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=50'
+              runs = json.loads(subprocess.check_output(['gh','api',url], timeout=35))['workflow_runs']
+              if not isinstance(runs, list):
+                  raise ValueError('Invalid run list')
+              for row in runs:
+                  if row['status'] != 'completed':
+                      return 'Writer queued or running'
+                  if datetime.fromisoformat(row['created_at'].replace('Z','+00:00')) >= due:
+                      return 'Slot already attempted'
+              subprocess.run(['gh','workflow','run',WORKFLOW,'--repo',REPO,'--ref','main',
+                              '-f','verify_sources=false'], check=True, timeout=35)
+              return 'Requested missing trigger, awaiting independent receipt'
+
+          if __name__ == '__main__':
+              print(reserve(datetime.now(timezone.utc)))
+          PY
   verify:
     if: github.repository == 'pepe760/market-data-pipeline' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

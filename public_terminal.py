@@ -504,16 +504,41 @@ def missing_cash_close(row, latest_closed_session):
                        for point in row.get("series", [])))
 
 
+def hk_lunch(now):
+    """Today's completed recess, if any. Half days have no afternoon grace."""
+    import exchange_calendars as xc
+    day = now.astimezone(ZoneInfo("Asia/Hong_Kong")).date().isoformat()
+    cal = xc.get_calendar("XHKG")
+    if cal.is_session(day) and cal.session_has_break(day):
+        end = cal.session_break_end(day).to_pydatetime()
+        if now >= end:
+            return cal.session_break_start(day).to_pydatetime(), end
+    return None
+
+
 def freshness(row, now, latest_closed_session=None):
     if row.get("price_asof") is None:
         return False
     if missing_cash_close(row, latest_closed_session):
         return False
     try:
-        age=now-datetime.fromisoformat(row["price_asof"].replace("Z","+00:00"))
+        quoted = datetime.fromisoformat(row["price_asof"].replace("Z","+00:00"))
+        age = now - quoted
         if age < timedelta(seconds=-30):
             return False
-        return age <= timedelta(minutes=40) if active_market(row["market"],now) else age <= timedelta(days=4)
+        if not active_market(row["market"], now):
+            return age <= timedelta(days=4)
+        limit = timedelta(minutes=40)
+        # Keep the vendor clock. Only a successful post-reopen fetch can
+        # discount the non-trading interval. Never excuse a retained error.
+        if (age > limit and row["market"] == "HK" and row.get("quality") == "OBSERVED"
+                and not row.get("errors")):
+            lunch = hk_lunch(now)
+            if lunch and quoted <= lunch[0]:
+                received = datetime.fromisoformat((row.get("received_at") or "").replace("Z","+00:00"))
+                if lunch[1] <= received <= now:
+                    age -= lunch[1] - lunch[0]
+        return age <= limit
     except (ValueError,TypeError):
         return False
 

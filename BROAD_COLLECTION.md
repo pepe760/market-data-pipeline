@@ -218,7 +218,10 @@ One usable snapshot per UTC hour stops further uploads. At most two sealed
 attempts per hour per scope version. GitHub can delay or skip triggers. The existing collection
 watchdog independently tracks the last 24 hours from first enablement, with
 a ten-minute grace for closed hours. It can request a current-hour retry from
-minute 20. A missed historical quote is never inferred.
+minute 04, so the hourly reserve check near :07 can recover a missing
+snapshot. The guard skips active runs and caps manual requests at two per
+UTC hour. The separate CCXT sample keeps its minute 20 threshold.
+A missed historical quote is never inferred.
 
 The read-only collector requests listed instruments in bulk from Bitget,
 Bybit, KuCoin, Gate, Kraken, OKX, MEXC, Binance USD-M and BingX, subject

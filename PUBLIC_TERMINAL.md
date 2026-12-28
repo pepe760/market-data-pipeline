@@ -13,6 +13,14 @@ The site reads its own public GitHub snapshot automatically. Neither opening the
 - **宏觀與流動性**: dated government observations and descriptive derived series, plus explicitly incomplete source connections.
 - **收集與方法**: target, stored, fresh, stale and failed coverage; formula and source limitations.
 
+## Hong Kong quote age
+
+For an observed HK quote fetched successfully after reopening, the 40-minute
+active-market limit excludes the XHKG lunch break between the last morning
+trade and the snapshot. The original quote time stays visible. Retained
+errors and missing closes receive no extension. The watchdog requests a new
+snapshot if the page still predates the end of that 40-minute window.
+
 ## Automatic collection and hosting
 
 `public_terminal.yml` runs at minutes7,22,37,52 every hour, seven days a week. This is a best-effort GitHub schedule rather than a guaranteed real-time service. Each ordinary run has a bounded180-history request budget, split156 daily plus24 completed15m histories across a disclosed60-name core. The three reference instruments count inside those24 requests. Older attempts rotate; this is not simultaneous15m history for every symbol. An explicit full refresh allows1800 daily plus60 intraday requests. Crypto last prices can refresh through one bulk source request independently of the slower daily-history rotation. Market-session gates limit repeat cash-market requests; actual source clocks determine freshness. Public macro series refresh daily.

@@ -134,6 +134,12 @@ def market5_hour(receipt):
         return None
 
 
+def market5_retry_due(checked_at, live):
+    """Allow the hourly reserve check at :07 to cover an empty UTC slot."""
+    slot = checked_at.replace(minute=0, second=0, microsecond=0)
+    return checked_at.minute >= 4 and slot <= live < slot + timedelta(hours=1)
+
+
 def reconcile_ccxt(state, data, now):
     return reconcile_feed(state, data, now, "ccxt", ccxt_hour)
 
@@ -232,7 +238,18 @@ def page_due(x,now):
     age=now-stamp(x['generated_at'])
     if age < -timedelta(minutes=2):
         raise ValueError('future terminal')
-    return age>timedelta(minutes=90)
+    if age > timedelta(minutes=90):
+        return True
+    # Recheck a lunch snapshot once even the last pre-break trade must be
+    # stale. The published snapshot describes its generation time only.
+    if any(r.get('market') == 'HK' for r in x.get('markets', [])):
+        from public_terminal import hk_lunch
+        lunch = hk_lunch(now)
+        if lunch:
+            cutoff = lunch[1] + timedelta(minutes=40)
+            if stamp(x['generated_at']) <= cutoff < now:
+                return True
+    return False
 
 def main():
     now=datetime.now(UTC)
@@ -320,7 +337,7 @@ def main():
             print('Derivatives missing or thin closed hours:',len(state['market5_missing_hours']))
         if ok:
             print('Derivatives minimum coverage receipt verified')
-        elif (now.minute>=20 and datetime.now(UTC).replace(minute=0,second=0,microsecond=0)==hour):
+        elif market5_retry_due(now, datetime.now(UTC)):
             return retry('crypto_market5',hour)
         else:
             pending.add('market5')
