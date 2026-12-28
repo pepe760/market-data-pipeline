@@ -50,3 +50,10 @@ The current hour can retry after minute 20 within the existing writer budget.
 Past hours enter the 24-hour incident window after ten minutes of upload grace.
 The private ledger lists exact holes. Repeated gaps keep one incident open.
 Recovery after the window moves does not restore lost quotes.
+
+When the only outstanding work is hourly receipt confirmation, a normal
+watchdog run can wait once for 150 seconds and check the pending snapshots
+again. This pass cannot dispatch a writer. It requires evidence for both the
+current and preceding UTC hours for all enabled hourly snapshot feeds.
+A rollover, missing evidence, or a read error keeps the quality check pending.
+Open historical gaps still take precedence.

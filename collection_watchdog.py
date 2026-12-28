@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import hashlib, json, os, re, subprocess, tempfile, urllib.request
+import hashlib, json, os, re, subprocess, tempfile, time, urllib.request
 import pipeline
 
 REPO='pepe760/market-data-pipeline'
@@ -193,6 +193,44 @@ def check_option_session(rows, state, session, elapsed):
     if state.get('verified_options_session') == session:
         return 'clear'
     return 'open' if elapsed >= timedelta(hours=7) else 'pending'
+
+def confirm_hourly(root, state, checked, pending, started):
+    """One bounded, read-only follow-up when the timer only runs early in the hour."""
+    feeds = {
+        'crypto_options': ('crypto_options', 'hours', option_hour),
+        'ccxt_history': ('crypto_options_ccxt', 'ccxt_verified_hours', ccxt_hour),
+        'market5': ('crypto_market5', 'market5_verified_hours', market5_hour),
+    }
+    if not pending or not pending <= (feeds.keys() & checked):
+        return
+    hour = started.replace(minute=0,second=0,microsecond=0)
+    now = datetime.now(UTC)
+    if not (hour + timedelta(minutes=4) <= started <= now < hour + timedelta(minutes=52)
+            and now - started < timedelta(minutes=7)):
+        return
+    print('Waiting once for hourly receipts before reporting recovery', flush=True)
+    time.sleep(150)
+    if not hour <= datetime.now(UTC) < hour + timedelta(hours=1):
+        return
+    # The previous-hour upload grace may have expired while we waited.
+    # Require both hours across every enabled feed before clearing any flag.
+    previous = hour - timedelta(hours=1)
+    updates = {}
+    for label in sorted(checked & feeds.keys()):
+        folder, key, extract = feeds[label]
+        seen = {stamp(t) for t in state.get(key, [])}
+        required = {previous, hour}
+        if not required <= seen:
+            rows = receipts(root+'broad/'+folder+'/', 16, option_hours=(previous,hour))
+            seen.update(required.intersection(extract(q) for q in rows))
+        if not required <= seen:
+            return
+        updates[key] = sorted(t.isoformat() for t in seen)
+    if hour <= datetime.now(UTC) < hour + timedelta(hours=1):
+        state.update(updates)
+        pending.difference_update(feeds)
+        print('Hourly receipts verified after recovery', flush=True)
+
 
 def report_incidents(active, pending, output):
     # Called only after the private state has been re-read and compared.
@@ -433,6 +471,11 @@ def main():
     if 6<=now.hour<21:check('core',core)
     if now.hour>=6:check('crypto1h',spot)
     if now.hour in (3,9,16,23) or os.getenv('DEEP')=='true':check('stocks',stocks)
+    if persist and not failures and not (previous.keys() - checked) and os.getenv('DEEP')!='true':
+        try:
+            confirm_hourly(root, state, checked, pending, now)
+        except Exception as exc:
+            print('Hourly receipt confirmation pending:', type(exc).__name__, flush=True)
     active,new=transition(previous,checked,failures,pending)
     state.update(active=active,checked_at=now.isoformat())
     if persist:
