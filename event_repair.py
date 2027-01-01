@@ -1,6 +1,7 @@
 """Manual event repair using unchanged, verified current-window price bytes."""
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
@@ -15,6 +16,8 @@ import pipeline as p
 M7 = {'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA'}
 MAX_MANIFESTS = 32
 MAX_PRICE_BATCHES = 8
+# Exact sorted symbol set; keep the private list out of the public repository.
+DEC31_PRICES_SHA256 = '700a8ab6a0afb1a8f970da921338dc15c34dd6e8eff8d4cdca898e171922a53f'
 
 
 def timestamp(value):
@@ -123,7 +126,11 @@ def select_snapshot(config, target, base, sessions, asof):
 
 def collector(config, dest, target, base):
     p.universe(config)
-    if len(config['prices']) != 615 or set(config['events']) != M7:
+    prices = config['prices']
+    expanded = (len(prices) == 627 and
+                hashlib.sha256('\n'.join(sorted(prices)).encode()).hexdigest() == DEC31_PRICES_SHA256)
+    legacy = len(prices) == 615 and config['as_of'] < '2026-12-31'
+    if not (legacy or expanded) or set(config['events']) != M7:
         raise ValueError('Events-only repair requires the existing full universe and M7')
     asof = p.now()
     sessions = p.closed_sessions(asof)

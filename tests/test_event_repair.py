@@ -199,6 +199,14 @@ class EventRepairTests(unittest.TestCase):
                 e.collector(dict(self.config, prices=self.config['prices'][:-1]), self.root, 'test:', self.root)
         collect.assert_not_called()
 
+    def test_expansion_rejects_unapproved_rosters_and_truncations(self):
+        expanded = self.config['prices'] + ['NEW%d' % i for i in range(12)]
+        with patch.object(e, 'select_snapshot') as select:
+            for names in (expanded, expanded[:-1], expanded[:-12]):
+                with self.assertRaisesRegex(ValueError, 'existing full universe'):
+                    e.collector(dict(self.config, as_of='2026-12-31', prices=names), self.root, 'test:', self.root)
+            select.assert_not_called()
+
     def test_search_reads_newest_eligible_committed_snapshot(self):
         listing = subprocess.CompletedProcess([], 0, stdout=(self.source.name + '/\n').encode())
 
